@@ -36,11 +36,16 @@ jobs:
             zlib1g-dev \
             python3
 
-      - name: Clone Pico SDK
+      - name: Clone Pico SDK, extras and playground
         run: |
-          git clone --depth 1 --branch 1.5.1 https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
-          cd $HOME/pico-sdk
-          git submodule update --init --depth 1
+          git clone --depth 1 --branch sdk-1.5.1 https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
+          cd $HOME/pico-sdk && git submodule update --init --depth 1
+
+          git clone --depth 1 --branch sdk-1.5.1 https://github.com/raspberrypi/pico-extras.git $HOME/pico-extras
+          cd $HOME/pico-extras && git submodule update --init --depth 1
+
+          git clone --depth 1 --branch sdk-1.5.1 https://github.com/raspberrypi/pico-playground.git $HOME/pico-playground
+          cd $HOME/pico-playground && git submodule update --init --depth 1
 
       - name: Init repo submodules
         run: |
@@ -49,8 +54,13 @@ jobs:
       - name: Configure and build
         run: |
           export PICO_SDK_PATH=$HOME/pico-sdk
+          export PICO_EXTRAS_PATH=$HOME/pico-extras
+          export PICO_PLAYGROUND_PATH=$HOME/pico-playground
           cmake -B build -G Ninja \
             -DPICO_SDK_PATH=$HOME/pico-sdk \
+            -DPICO_EXTRAS_PATH=$HOME/pico-extras \
+            -DPICO_PLAYGROUND_PATH=$HOME/pico-playground \
+            -DPICO_EXTRAS_FETCH_FROM_GIT=ON \
             -DPICO_ON_DEVICE=1 \
             -DPICO_BOARD=pico \
             .
