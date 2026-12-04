@@ -21,8 +21,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git \
-            ca-certificates \
             cmake \
             ninja-build \
             pkg-config \
@@ -31,13 +29,9 @@ jobs:
             libstdc++-arm-none-eabi-newlib \
             libsdl2-dev \
             libsdl2-mixer-dev \
-            libfluidsynth-dev \
-            libogg-dev \
-            libvorbis-dev \
-            libflac-dev \
-            libopusfile-dev \
-            libmpg123-dev \
-            libmodplug-dev \
+            libsdl2-net-dev \
+            libsdl2-image-dev \
+            libsdl2-ttf-dev \
             libpng-dev \
             zlib1g-dev \
             python3
@@ -55,7 +49,11 @@ jobs:
       - name: Configure and build
         run: |
           export PICO_SDK_PATH=$HOME/pico-sdk
-          cmake -B build -G Ninja .
+          cmake -B build -G Ninja \
+            -DPICO_SDK_PATH=$HOME/pico-sdk \
+            -DPICO_ON_DEVICE=1 \
+            -DPICO_BOARD=pico \
+            .
           cmake --build build -j$(nproc)
 
       - name: Upload firmware artifacts
