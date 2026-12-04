@@ -1,0 +1,39 @@
+name: Build RP2040 DOOM
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "**" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Pico SDK and toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gcc-arm-none-eabi libnewlib-arm-none-eabi build-essential git python3
+          git clone --depth 1 --recurse-submodules https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
+          echo "PICO_SDK_PATH=$HOME/pico-sdk" >> $GITHUB_ENV
+
+      - name: Configure CMake
+        run: |
+          mkdir -p build
+          cd build
+          cmake -DUSE_SDCARD=1 -DNO_USE_I2S=1 ..
+
+      - name: Build UF2
+        run: |
+          cd build
+          make -j$(nproc)
+
+      - name: Upload UF2 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rp2040-doom-uf2
+          path: build/**/*.uf2
