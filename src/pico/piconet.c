@@ -450,4 +450,496 @@ void i2c_irq_handler() {
 #if DOOM_DEBUG_INFO
                 foo_receive_count++;
 #endif
-            } else
+            } else if (i2c_state.activity == i2c_send_dma) {
+                dma_count = (uint16_t *)dma_hw->ch[I2C_DMA_CHANNEL_WRITE].read_addr - large_buffer_16;
+                piconet_debug("HOST SEND DONE %d\n", dma_count);
+            }
+            i2c_state.activity = i2c_none;
+            host_advance_protocol_state_locked();
+        } else if (role == role_client) {
+            if (i2c_state.activity == i2c_send) {
+                piconet_debug("SEND DONE %d\n", local_state.client.tx_pos);
+                local_state.client.last_tx_time = time_us_32();
+            } else if (i2c_state.activity == i2c_receive) {
+                piconet_debug("RECEIVE DONE %d\n", local_state.client.rx_pos);
+                if (local_state.client.rx_pos == local_state.client.rx_length) {
+                    host_packet_header_t *hdr = (host_packet_header_t*)large_buffer_8;
+                    if (i2c_state.client_id == hdr->client_id) {
+                        local_state.client.last_rx_time = time_us_32();
+                        if (hdr->msg_type == piconet_msg_host_lobby) {
+                            if (synced_state.status == in_lobby) {
+                                host_lobby_msg_t *lobby_msg = (host_lobby_msg_t *) hdr;
+                                synced_state.lobby = lobby_msg->lobby_state;
+                                // update our player number
+                                local_state.client.player_num = -1;
+                                for (int i = 0; i < NET_MAXPLAYERS; i++) {
+                                    if (synced_state.lobby.players[i].client_id == i2c_state.client_id) {
+                                        local_state.client.player_num = (int8_t)i;
+                                    }
+                                }
+                            }
+                        } else if (hdr->msg_type == piconet_msg_host_tic) {
+                            synced_state.status = in_game; // cause auto launch
+                            host_tic_msg_t *tic_msg = (host_tic_msg_t *) hdr;
+                            if (tic_msg->hdr.enclosed_tic != -1) {
+                                local_state.client.last_server_acked_tic = tic_msg->hdr.client_ack_tic;
+                                if (tic_msg->hdr.enclosed_tic == local_state.client.last_received_from_server_tic + 1) {
+                                    if (tic_msg->hdr.enclosed_tic < local_state.client.limit_tic) {
+//                                        printf("  storing\n");
+                                        local_state.client.last_received_from_server_tic = tic_msg->hdr.enclosed_tic;
+                                        ticdata[tic_msg->hdr.enclosed_tic % BACKUPTICS] = tic_msg->cmds;
+//                                        printf("ticdata %d (slot %d) %02x %02x\n", tic_msg->hdr.enclosed_tic, tic_msg->hdr.enclosed_tic % BACKUPTICS, tic_msg->cmds.cmds[0].consistancy, tic_msg->cmds.cmds[1].consistancy);
+                                    } else {
+                                        // probably should not happen!
+                                        piconet_warning("no room for host TIC %d ack %d\n", tic_msg->hdr.enclosed_tic, tic_msg->hdr.client_ack_tic);
+                                    }
+                                } else {
+                                    piconet_warning("  expected tic %d but got %d\n", local_state.client.last_received_from_server_tic + 1, tic_msg->hdr.enclosed_tic);
+                                }
+                            }
+                        } else if (synced_state.status == in_lobby) {
+                            if (hdr->msg_type == piconet_msg_game_already_started) {
+                                synced_state.lobby.status = lobby_game_started;
+                            } else if (hdr->msg_type == piconet_msg_game_not_compatible) {
+                                synced_state.lobby.status = lobby_game_not_compatible;
+                            }
+                        }
+                    }
+                }
+            }
+            i2c_state.activity = i2c_none;
+        }
+    }
+    critical_section_exit(&critsec);
+}
+
+static void host_send_locked(int addr, int len) {
+#if DOOM_DEBUG_INFO
+    if (i2c_state.activity != i2c_none) {
+        piconet_info("MSEND: BADSTATE: was in %d foo %d\n", i2c_state.activity, foo_receive_count);
+    }
+#endif
+    i2c_state.activity = i2c_send_dma;
+    // todo can we release the critsec earlier?
+    assert(len < count_of(large_buffer_16));
+    // backwards to allow use of the same buffer
+    for(int i=len-1;i>=0;i--) {
+        large_buffer_16[i+1] = large_buffer_8[i];
+    }
+    large_buffer_16[0] = I2C_IC_DATA_CMD_RESTART_BITS | len;
+    large_buffer_16[len] |= I2C_IC_DATA_CMD_STOP_BITS;
+
+    i2c_get_hw(i2c_default)->enable = 0;
+    i2c_get_hw(i2c_default)->tar = addr;
+    i2c_get_hw(i2c_default)->enable = 1;
+    i2c_dma_write(large_buffer_16, len+1);
+}
+
+static void host_receive_locked(int addr) {
+    if (i2c_state.activity != i2c_none) {
+        piconet_info("MREC: BADSTATE: was in %d\n", i2c_state.activity);
+    }
+    i2c_state.activity = i2c_receive_dma;
+    // todo can we release the critsec earlier?
+    for(int i=0;i<TO_HOST_LENGTH;i++) {
+        small_buffer_16[i] = I2C_IC_DATA_CMD_CMD_BITS;
+    }
+    small_buffer_16[0] |= I2C_IC_DATA_CMD_RESTART_BITS;
+    small_buffer_16[TO_HOST_LENGTH-1] |= I2C_IC_DATA_CMD_STOP_BITS;
+
+    i2c_get_hw(i2c_default)->enable = 0;
+    i2c_get_hw(i2c_default)->tar = addr;
+    i2c_get_hw(i2c_default)->enable = 1;
+    i2c_dma_read(large_buffer_8, TO_HOST_LENGTH);
+    i2c_dma_write(small_buffer_16, TO_HOST_LENGTH);
+}
+
+static void host_advance_protocol_state_locked() {
+    if (local_state.host.protocol_state == ps_begin) {
+        local_state.host.protocol_state = ps_recv_clients;
+        local_state.host.client_num = 0; // note we want to start at 1 and we pre-increment later
+    }
+    if (local_state.host.protocol_state == ps_recv_clients) {
+        local_state.host.client_num++;
+        for(; local_state.host.client_num < NET_MAXPLAYERS; local_state.host.client_num++) {
+            if (local_state.host.clients[local_state.host.client_num].addr) {
+                piconet_debug("TRY RECV FROM %02x\n", local_state.host.clients[local_state.host.client_num].addr);
+                host_receive_locked(local_state.host.clients[local_state.host.client_num].addr);
+                return;
+            }
+        }
+        local_state.host.protocol_state = ps_recv_poll;
+        local_state.host.poll_error_response = piconet_msg_none;
+        piconet_debug("POLL %02x\n", local_state.host.poll_addr);
+        host_receive_locked(local_state.host.poll_addr);
+        return;
+    }
+    if (local_state.host.protocol_state == ps_recv_poll) {
+        local_state.host.protocol_state = ps_send_clients;
+        local_state.host.client_num = 0; // note we want to start at 1 and we pre-increment later
+    }
+    if (local_state.host.protocol_state == ps_send_clients) {
+        local_state.host.client_num++;
+        for(; local_state.host.client_num < NET_MAXPLAYERS; local_state.host.client_num++) {
+            if (local_state.host.clients[local_state.host.client_num].id) {
+                piconet_debug("SEND TO %02x\n", local_state.host.clients[local_state.host.client_num].addr);
+                host_packet_header_t *hdr = (host_packet_header_t *)large_buffer_8;
+                hdr->client_id = local_state.host.clients[local_state.host.client_num].id;
+                int len = 0;
+                if (synced_state.status == in_lobby || local_state.host.clients[local_state.host.client_num].last_sent_by_client_tic == -1) {
+                    // note we send lobby message until the client acknowledges the game start (by sending a tic)
+                    if (local_state.host.clients[local_state.host.client_num].last_acked_by_client_seq != synced_state.lobby.seq) {
+                        hdr->msg_type = piconet_msg_host_lobby;
+                        ((host_lobby_msg_t *) hdr)->lobby_state = synced_state.lobby;
+//                        printf("SENDING UPDATED LOBBY (%d) TO CLIENT %d\n", (int) synced_state.lobby.seq,
+//                               local_state.host.client_num);
+                        len = sizeof(host_lobby_msg_t);
+                    } else {
+                        // just send dummy message
+                    }
+                } else if (synced_state.status == in_game) {
+                    hdr->msg_type = piconet_msg_host_tic;
+                    host_tic_msg_hdr_t *tichdr = (host_tic_msg_hdr_t *)hdr;
+                    tichdr->client_ack_tic = local_state.host.clients[local_state.host.client_num].last_sent_by_client_tic;
+                    if (local_state.host.clients[local_state.host.client_num].last_acked_by_client_tic < local_state.host.last_complete_tic) {
+                        tichdr->enclosed_tic = local_state.host.clients[local_state.host.client_num].last_acked_by_client_tic + 1;
+                        ((host_tic_msg_t *)tichdr)->cmds = ticdata[tichdr->enclosed_tic % BACKUPTICS];
+//                        printf("SENDING TIC %d to client %d\n", tichdr->enclosed_tic, local_state.host.client_num);
+                        len = sizeof(host_tic_msg_t);
+                    } else {
+//                        printf("NOT SENDING TIC to client %d acked = %d complete = %d\n", local_state.host.client_num, local_state.host.clients[local_state.host.client_num].last_acked_by_client_tic, local_state.host.last_complete_tic);
+                        tichdr->enclosed_tic = -1;
+                        len = sizeof(host_tic_msg_hdr_t);
+                    }
+                }
+                if (!len) {
+                    hdr->msg_type = piconet_msg_none;
+                    len = sizeof(host_packet_header_t);
+                }
+                host_send_locked(local_state.host.clients[local_state.host.client_num].addr, len);
+                return;
+            }
+        }
+        local_state.host.protocol_state = ps_send_poll;
+        if (local_state.host.poll_error_response) {
+            piconet_debug("POLL RESPONSE %02x\n", local_state.host.poll_addr);
+            host_packet_header_t *hdr = (host_packet_header_t *)large_buffer_8;
+            hdr->msg_type = local_state.host.poll_error_response;
+            hdr->client_id = local_state.host.poll_client_id;
+            host_send_locked(local_state.host.poll_addr, sizeof(host_packet_header_t));
+            local_state.host.poll_error_response = 0;
+            return;
+        }
+    }
+    if (local_state.host.protocol_state == ps_send_poll) {
+        local_state.host.protocol_state = ps_end;
+    }
+}
+
+static void periodic_tick(uint timer) {
+//    printf("TICK\n");
+    critical_section_enter_blocking(&critsec);
+    if (i2c_state.activity != i2c_none) {
+        piconet_warning("OOPS BAD STATE %d %08x\n", i2c_state.activity, (int)i2c_get_hw(i2c_default)->raw_intr_stat);
+        i2c_state.activity = i2c_none;
+        hw_set_bits(&i2c_get_hw(i2c_default)->enable, I2C_IC_ENABLE_ABORT_BITS);
+    }
+    do {
+        local_state.host.poll_addr++;
+        if (local_state.host.poll_addr == ADDR_LOW + ADDR_COUNT) local_state.host.poll_addr = ADDR_LOW;
+        bool found = false;
+        for(int i=0;i<NET_MAXPLAYERS;i++) {
+            if (local_state.host.clients[i].addr == local_state.host.poll_addr) found = true;
+        }
+        if (!found) break;
+    } while (true);
+    local_state.host.protocol_state = ps_begin;
+    host_advance_protocol_state_locked();
+    critical_section_exit(&critsec);
+    (void)hardware_alarm_set_target(PERIODIC_ALARM_NUM, make_timeout_time_ms(PERIOD_MS));
+}
+
+
+void piconet_init() {
+    bi_decl_if_func_used(bi_program_feature("I2C multi-player"));
+    bi_decl_if_func_used(bi_2pins_with_func(PICO_DEFAULT_I2C_SDA_PIN, PICO_DEFAULT_I2C_SCL_PIN, GPIO_FUNC_I2C));
+
+    critical_section_init(&critsec);
+    i2c_init(i2c_default, 800 * 1000);
+    gpio_set_function(PICO_DEFAULT_I2C_SDA_PIN, GPIO_FUNC_I2C);
+    gpio_set_function(PICO_DEFAULT_I2C_SCL_PIN, GPIO_FUNC_I2C);
+    gpio_pull_up(PICO_DEFAULT_I2C_SDA_PIN);
+    gpio_pull_up(PICO_DEFAULT_I2C_SCL_PIN);
+    irq_set_exclusive_handler(I2C_IRQ, i2c_irq_handler);
+    hardware_alarm_set_callback(PERIODIC_ALARM_NUM, periodic_tick);
+    uint irq = TIMER_ALARM_IRQ_NUM(PERIODIC_ALARM_NUM);
+    irq_set_priority(irq, 0xc0); // don't want timer pre-empting the other IRQs
+    irq_set_enabled(irq, true); // no harm turning it on
+}
+
+static void clear_state() {
+    memset(&i2c_state, 0, sizeof(i2c_state));
+    memset(&local_state, 0, sizeof(local_state));
+    memset(&synced_state, 0, sizeof(synced_state));
+}
+
+void piconet_start_host(int8_t deathmatch, int8_t epi, int8_t skill) {
+    critical_section_enter_blocking(&critsec);
+    hardware_alarm_cancel(PERIODIC_ALARM_NUM);
+#if PICO_DOOM_INFO
+    printf("START HOST\n");
+#endif
+    clear_state();
+    role = role_host;
+    // host is client 0
+    memcpy(synced_state.lobby.players[0].name, player_name, MAXPLAYERNAME);
+    uint32_t client_id = time_us_32();
+    synced_state.status = in_lobby;
+    synced_state.lobby.players[0].client_id = client_id;
+    synced_state.lobby.status = lobby_waiting_for_start;
+    synced_state.lobby.nplayers = 1;
+    synced_state.lobby.deathmatch = deathmatch;
+    synced_state.lobby.epi = epi;
+    synced_state.lobby.skill = skill;
+    synced_state.lobby.seq = 1;
+
+    local_state.host.poll_addr = ADDR_LOW;
+    local_state.host.clients[0].id = client_id;
+    local_state.host.last_complete_tic = -1;
+    for(int i=0;i<NET_MAXPLAYERS;i++) {
+        local_state.host.clients[i].last_sent_by_client_tic = -1;
+        local_state.host.clients[i].last_acked_by_client_tic = -1;
+    }
+
+    i2c_get_hw(i2c_default)->enable = 0;
+    i2c_set_slave_mode(i2c_default, false, 0);
+    i2c_get_hw(i2c_default)->intr_mask = I2C_IC_INTR_MASK_M_STOP_DET_BITS | I2C_IC_INTR_STAT_R_TX_ABRT_BITS;
+    i2c_get_hw(i2c_default)->enable = 1;
+    critical_section_exit(&critsec);
+
+    hardware_alarm_set_target(PERIODIC_ALARM_NUM, make_timeout_time_ms(PERIOD_MS));
+    irq_set_enabled(I2C_IRQ, true);
+}
+
+static void client_new_random_addr_locked() {
+    i2c_state.client_addr = ADDR_LOW + time_us_32()%ADDR_COUNT;
+    i2c_state.client_id = time_us_32();
+    piconet_info("CLIENT ADDR %02x\n", i2c_state.client_addr);
+}
+
+void piconet_start_client() {
+    critical_section_enter_blocking(&critsec);
+    hardware_alarm_cancel(PERIODIC_ALARM_NUM);
+    clear_state();
+    synced_state.status = in_lobby;
+    role = role_client;
+    local_state.client.last_local_tic = local_state.client.last_server_acked_tic = local_state.client.last_received_from_server_tic = -1;
+    client_new_random_addr_locked();
+    i2c_set_slave_mode(i2c_default, true, i2c_state.client_addr);
+    i2c_get_hw(i2c_default)->enable = 0;
+    hw_set_bits(&i2c_get_hw(i2c_default)->con, I2C_IC_CON_STOP_DET_IFADDRESSED_BITS);
+    i2c_get_hw(i2c_default)->intr_mask = I2C_IC_INTR_MASK_M_STOP_DET_BITS | I2C_IC_INTR_STAT_R_RD_REQ_BITS | I2C_IC_INTR_STAT_R_TX_ABRT_BITS | I2C_IC_INTR_STAT_R_RX_FULL_BITS;
+    i2c_get_hw(i2c_default)->enable = 1;
+    critical_section_exit(&critsec);
+    irq_set_enabled(I2C_IRQ, true);
+}
+
+bool piconet_client_check_for_dropped_connection() {
+    bool rc = false;
+    critical_section_enter_blocking(&critsec);
+    if (role == role_client && i2c_state.activity == i2c_none) {
+        // use long timeout if we aren't accepted as the server will only be talking to us once per round of polling
+        if (time_us_32() - local_state.client.last_tx_time > (synced_state.lobby.status == lobby_waiting_for_start ? CLIENT_TIMEOUT_SHORT_US : CLIENT_TIMEOUT_LONG_US)) {
+            client_new_random_addr_locked();
+            if (synced_state.status == in_lobby) {
+                synced_state.lobby.status = lobby_no_connection;
+                synced_state.lobby.seq = 0;
+            }
+            // todo leave game
+            i2c_get_hw(i2c_default)->enable = false;
+            i2c_get_hw(i2c_default)->sar = i2c_state.client_addr;
+            i2c_get_hw(i2c_default)->enable = true;
+            rc = true;
+        }
+    }
+    critical_section_exit(&critsec);
+    return rc;
+}
+
+void piconet_stop() {
+    critical_section_enter_blocking(&critsec);
+    if (role != role_none) {
+        piconet_info("I2C STOP\n");
+        i2c_locked_cancel_dma();
+        hardware_alarm_cancel(PERIODIC_ALARM_NUM);
+        irq_set_enabled(I2C_IRQ, false);
+        i2c_get_hw(i2c_default)->enable = 0;
+        role = role_none;
+    }
+    critical_section_exit(&critsec);
+}
+
+int piconet_get_lobby_state(lobby_state_t *state) {
+    critical_section_enter_blocking(&critsec);
+    int rc;
+    if (role == role_client) {
+        rc = local_state.client.player_num;
+    } else if (role == role_host) {
+        rc = 0;
+    } else {
+        rc = -1;
+    }
+    memcpy(state, &synced_state.lobby, sizeof(lobby_state_t));
+    critical_section_exit(&critsec);
+    return rc;
+}
+
+void piconet_start_game() {
+    critical_section_enter_blocking(&critsec);
+    piconet_assert(synced_state.status == in_lobby);
+    synced_state.status = in_game;
+    synced_state.lobby.status = lobby_game_started;
+    if (role == role_host) {
+        synced_state.lobby.seq++;
+    }
+    critical_section_exit(&critsec);
+}
+
+void piconet_new_local_tic(int tic) {
+    critical_section_enter_blocking(&critsec);
+    piconet_assert(synced_state.status == in_game);
+//    printf("NEWTIC %d\n", tic);
+    if (role == role_client) {
+        piconet_assert(tic == local_state.client.last_local_tic + 1);
+        local_state.client.last_local_tic = tic;
+    } else {
+        local_state.host.clients[0].last_sent_by_client_tic = tic;
+        host_check_tic_advance_locked();
+    }
+    critical_section_exit(&critsec);
+}
+
+int piconet_maybe_recv_tic(int fromtic) {
+    critical_section_enter_blocking(&critsec);
+    if (role == role_host) {
+        if (fromtic < local_state.host.last_complete_tic) {
+            fromtic++;
+#if DEBUG_CONSISTENCY
+            printf("Accept tic %d %d,%d,%d:%02x %d,%d,%d:%02x limit was %d\n", fromtic,
+                   ticdata[fromtic%BACKUPTICS].cmds[0].angleturn, ticdata[fromtic%BACKUPTICS].cmds[0].forwardmove, ticdata[fromtic%BACKUPTICS].cmds[0].buttons, ticdata[fromtic%BACKUPTICS].cmds[0].consistancy,
+                   ticdata[fromtic%BACKUPTICS].cmds[1].angleturn, ticdata[fromtic%BACKUPTICS].cmds[1].forwardmove, ticdata[fromtic%BACKUPTICS].cmds[1].buttons, ticdata[fromtic%BACKUPTICS].cmds[1].consistancy,
+                   local_state.host.limit_tic);
+#endif
+        } else {
+            uint32_t now = time_us_32();
+            for(int i=1;i<NET_MAXPLAYERS;i++) {
+                if (local_state.host.clients[i].id && now - local_state.host.clients[i].last_rx_time > CLIENT_TIMEOUT_SHORT_US) {
+                    piconet_info("KICKING CLIENT %d out\n", i);
+                    local_state.host.clients[i].id = local_state.host.clients[i].addr = 0;
+                    host_check_tic_advance_locked();
+                }
+            }
+        }
+        local_state.host.limit_tic = fromtic + BACKUPTICS - 1;
+    } else if (role == role_client) {
+        if (fromtic < local_state.client.last_received_from_server_tic) {
+            fromtic++;
+#if DEBUG_CONSISTENCY
+            printf("Accept tic %d %d,%d,%d:%02x %d,%d,%d:%02x limit was %d\n", fromtic,
+                   ticdata[fromtic%BACKUPTICS].cmds[0].angleturn, ticdata[fromtic%BACKUPTICS].cmds[0].forwardmove, ticdata[fromtic%BACKUPTICS].cmds[0].buttons, ticdata[fromtic%BACKUPTICS].cmds[0].consistancy,
+                   ticdata[fromtic%BACKUPTICS].cmds[1].angleturn, ticdata[fromtic%BACKUPTICS].cmds[1].forwardmove, ticdata[fromtic%BACKUPTICS].cmds[1].buttons, ticdata[fromtic%BACKUPTICS].cmds[1].consistancy,
+                   local_state.client.limit_tic);
+#endif
+        } else if (time_us_32() - local_state.client.last_rx_time > CLIENT_TIMEOUT_SHORT_US) {
+            net_client_connected = false;
+            for(int i=0;i<NET_MAXPLAYERS;i++) {
+                if (i != consoleplayer) {
+                    for(int j=0;j<BACKUPTICS;j++) {
+                        ticdata[j].cmds[i].ingame = false;
+                    }
+                }
+            }
+            net_client_connected = false;
+        }
+        local_state.client.limit_tic = fromtic + BACKUPTICS - 1;
+    }
+    critical_section_exit(&critsec);
+    return fromtic;
+}
+
+static void host_check_tic_advance_locked() {
+    // we have received a tic
+    bool advance;
+    do {
+        advance = true;
+        for(int i=0;i<NET_MAXPLAYERS;i++) {
+            if (local_state.host.clients[i].id) {
+                if (local_state.host.clients[i].last_sent_by_client_tic <= local_state.host.last_complete_tic) {
+                    advance = false;
+                    break;
+                }
+            }
+        }
+        if (advance) {
+            local_state.host.last_complete_tic++;
+//            printf("ADVANCE TO %d\n", local_state.host.last_complete_tic);
+            for(int i=0;i<NET_MAXPLAYERS;i++) {
+                ticdata[local_state.host.last_complete_tic % BACKUPTICS].cmds[i].ingame = local_state.host.clients[i].id != 0;
+            }
+        }
+    } while (advance);
+}
+#else
+static enum {
+    none,
+    client,
+    host,
+    host_game,
+} state;
+static int host_tic;
+
+void piconet_init() {}
+void piconet_start_host(int8_t deathmatch, int8_t epi, int8_t skill) {
+    state = host;
+}
+void piconet_start_client() {
+    state = client;
+}
+void piconet_stop() {
+    state = none;
+}
+// periodically poll to check connection hasn't dropped
+bool piconet_client_check_for_dropped_connection() {
+    return true;
+}
+
+void piconet_start_game() {
+    if (state == host) {
+        state = host_game;
+    }
+}
+
+void piconet_new_local_tic(int tic) {
+    host_tic = tic;
+}
+
+int piconet_maybe_recv_tic(int fromtic) {
+    if (host_tic > fromtic) fromtic++;
+    return fromtic;
+}
+
+// returns which player you are
+int piconet_get_lobby_state(lobby_state_t *ls) {
+    memset(ls, 0, sizeof(lobby_state_t));
+    if (state == host || state == host_game) {
+        ls->status = state == host ? lobby_waiting_for_start : lobby_game_started;
+        ls->players[0].client_id = 1;
+        ls->nplayers = 1;
+        memcpy(ls->players[0].name, player_name, MAXPLAYERNAME);
+        return 0;
+    }
+    ls->status = lobby_no_connection;
+    return -1;
+}
+
+#endif
