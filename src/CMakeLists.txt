@@ -374,6 +374,7 @@ function(add_doom_tiny SUFFIX RENDER_LIB)
     target_link_libraries(doom_tiny${SUFFIX} PRIVATE small_doom_common)
 
     if (PICO_SDK)
+        target_link_libraries(doom_tiny${SUFFIX} PRIVATE hardware_timer)
         pico_set_float_implementation(doom_tiny${SUFFIX} none)
         pico_set_double_implementation(doom_tiny${SUFFIX} none)
         pico_add_extra_outputs(doom_tiny${SUFFIX})
@@ -419,7 +420,7 @@ function(add_doom_tiny SUFFIX RENDER_LIB)
         USE_MEMORY_WAD=1
         PICO_DEBUG_MALLOC=1
         EMU8950_NO_RATECONV=1
-        PICO_CORE1_STACK_SIZE=0x4f8
+        PICO_CORE1_STACK_SIZE=0x380
         NO_IERROR=1
     )
     if (PICO_ON_DEVICE)
@@ -450,7 +451,7 @@ target_compile_definitions(render_newhope INTERFACE
         )
 if (PICO_ON_DEVICE)
     target_compile_definitions(render_newhope INTERFACE
-            PICO_SCANVIDEO_MAX_SCANLINE_BUFFER_WORDS=164
+            PICO_SCANVIDEO_MAX_SCANLINE_BUFFER_WORDS=128
     )
 else()
     target_compile_definitions(render_newhope INTERFACE
