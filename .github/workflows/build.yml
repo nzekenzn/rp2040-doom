@@ -23,9 +23,13 @@ jobs:
           sudo apt-get install -y \
             cmake \
             ninja-build \
+            pkg-config \
             gcc-arm-none-eabi \
             libnewlib-arm-none-eabi \
             libstdc++-arm-none-eabi-newlib \
+            libsdl2-dev \
+            libpng-dev \
+            zlib1g-dev \
             python3
 
       - name: Clone Pico SDK
@@ -34,6 +38,10 @@ jobs:
           cd $HOME/pico-sdk
           git submodule update --init --depth 1
 
+      - name: Init repo submodules
+        run: |
+          git submodule update --init --recursive
+
       - name: Configure and build
         run: |
           export PICO_SDK_PATH=$HOME/pico-sdk
@@ -41,6 +49,7 @@ jobs:
           cmake --build build -j$(nproc)
 
       - name: Upload firmware artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rp2040-doom-uf2
