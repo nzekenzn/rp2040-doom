@@ -38,14 +38,14 @@ jobs:
 
       - name: Clone Pico SDK, extras and playground
         run: |
-          git clone --depth 1 --branch sdk-1.5.1 https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
-          cd $HOME/pico-sdk && git submodule update --init --depth 1
+          git clone --depth 1 --branch 1.5.1 https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
+          cd $HOME/pico-sdk && git submodule update --init --recursive
 
           git clone --depth 1 --branch sdk-1.5.1 https://github.com/raspberrypi/pico-extras.git $HOME/pico-extras
-          cd $HOME/pico-extras && git submodule update --init --depth 1
+          cd $HOME/pico-extras && git submodule update --init --recursive
 
           git clone --depth 1 --branch sdk-1.5.1 https://github.com/raspberrypi/pico-playground.git $HOME/pico-playground
-          cd $HOME/pico-playground && git submodule update --init --depth 1
+          cd $HOME/pico-playground && git submodule update --init --recursive
 
       - name: Init repo submodules
         run: |
