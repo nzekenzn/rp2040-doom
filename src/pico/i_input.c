@@ -41,7 +41,7 @@ bi_decl(bi_program_feature("USB keyboard support"));
 
 // Распиновка тактовых кнопок по схеме «Мини-консоль PicoDoom (DashOne RU)»
 #define BTN_PIN_B        2   // B BUTTON -> Fire (KEY_RCTRL)
-#define BTN_PIN_A        3   // A BUTTON -> Use / Open (KEY_USE)
+#define BTN_PIN_A        3   // A BUTTON -> Use / Open (' ')
 #define BTN_PIN_MAP      4   // MAP BUTTON -> Map (KEY_TAB)
 #define BTN_PIN_LEFT     6   // LEFT BUTTON -> Turn Left (KEY_LEFTARROW)
 #define BTN_PIN_RIGHT    7   // RIGHT BUTTON -> Turn Right (KEY_RIGHTARROW)
@@ -57,14 +57,14 @@ typedef struct {
 } dashone_btn_t;
 
 static dashone_btn_t dashone_buttons[] = {
-    { BTN_PIN_B,        KEY_RCTRL,      false, {0} },
-    { BTN_PIN_A,        KEY_USE,        false, {0} },
-    { BTN_PIN_MAP,      KEY_TAB,        false, {0} },
-    { BTN_PIN_LEFT,     KEY_LEFTARROW,  false, {0} },
-    { BTN_PIN_RIGHT,    KEY_RIGHTARROW, false, {0} },
-    { BTN_PIN_FORWARD,  KEY_UPARROW,    false, {0} },
-    { BTN_PIN_BACKWARD, KEY_DOWNARROW,  false, {0} },
-    { BTN_PIN_MENU,     KEY_ESCAPE,     false, {0} },
+    { BTN_PIN_B,        KEY_RCTRL,      false, 0 },
+    { BTN_PIN_A,        ' ',            false, 0 },
+    { BTN_PIN_MAP,      KEY_TAB,        false, 0 },
+    { BTN_PIN_LEFT,     KEY_LEFTARROW,  false, 0 },
+    { BTN_PIN_RIGHT,    KEY_RIGHTARROW, false, 0 },
+    { BTN_PIN_FORWARD,  KEY_UPARROW,    false, 0 },
+    { BTN_PIN_BACKWARD, KEY_DOWNARROW,  false, 0 },
+    { BTN_PIN_MENU,     KEY_ESCAPE,     false, 0 },
 };
 
 static const int scancode_translate_table[] = SCANCODE_TO_KEYS_ARRAY;
