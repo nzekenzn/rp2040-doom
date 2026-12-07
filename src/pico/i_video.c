@@ -54,30 +54,30 @@
 #include "hardware/structs/xip_ctrl.h"
 #endif
 
-// Распиновка по схеме «Мини-консоль PicoDoom (DashOne RU)»
+// Распиновка по схеме dmscheme.png (правый ряд RP2040, SPI0)
 #ifndef ST7789_SPI_INST
-#define ST7789_SPI_INST spi1
+#define ST7789_SPI_INST spi0
 #endif
 #ifndef ST7789_SPI_BAUDRATE
 #define ST7789_SPI_BAUDRATE (40 * 1000 * 1000)
 #endif
-#ifndef ST7789_PIN_SCK
-#define ST7789_PIN_SCK 13
-#endif
-#ifndef ST7789_PIN_MOSI
-#define ST7789_PIN_MOSI 12
-#endif
 #ifndef ST7789_PIN_MISO
-#define ST7789_PIN_MISO 15
+#define ST7789_PIN_MISO 16
 #endif
 #ifndef ST7789_PIN_CS
-#define ST7789_PIN_CS 14
+#define ST7789_PIN_CS 17
+#endif
+#ifndef ST7789_PIN_SCK
+#define ST7789_PIN_SCK 18
+#endif
+#ifndef ST7789_PIN_MOSI
+#define ST7789_PIN_MOSI 19
 #endif
 #ifndef ST7789_PIN_DC
-#define ST7789_PIN_DC 11
+#define ST7789_PIN_DC 20
 #endif
 #ifndef ST7789_PIN_RST
-#define ST7789_PIN_RST 10
+#define ST7789_PIN_RST 21
 #endif
 #ifndef ST7789_PIN_BL
 #define ST7789_PIN_BL -1
