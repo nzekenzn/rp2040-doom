@@ -1,99 +1,474 @@
-set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-
 cmake_minimum_required(VERSION 3.13)
 
-# We use PICO_SDK_PATH being set as an indicator that we're doing a Pico BUILD
-if (PICO_SDK_PATH)
-    include(pico_sdk_import.cmake)
-    include(pico_extras_import.cmake)
+set(PICO_BOARD pico CACHE STRING "Board type")
+
+if (NOT DEFINED PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
 endif()
 
-project("Chocolate Doom" VERSION 3.0.0 LANGUAGES C CXX)
-enable_language(CXX)
-set(CMAKE_CXX_STANDARD 14)
+if (PICO_SDK_PATH)
+    include("${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+endif()
+
+project(rp2040_doom C CXX ASM)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
 
 if (PICO_SDK_PATH)
-    # we are using git@github.com:liamfraser/tinyusb.git as it has some RP2040 fixes that aren't upstreamed yet
-    #set(PICO_TINYUSB_PATH ${CMAKE_CURRENT_LIST_DIR}/3rdparty/tinyusb)
-    # this only affects device builds device, but we want to use zone for malloc in this case so we don't have two separate elastic spaces and can fit more in
-    set(SKIP_PICO_MALLOC 1)
     pico_sdk_init()
-    if (PICO_ON_DEVICE AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-        message(WARNING "You should do a MinSizeRel build when targeting the RP2040
-        (with -DCMAKE_BUILD_TYPE=MinSizeRel)")
+    set(PICO_SDK 1)
+    if (NOT DEFINED PICO_ON_DEVICE)
+        set(PICO_ON_DEVICE 1)
     endif()
 endif()
 
-set(CMAKE_C_STANDARD 11)
-
-# Autotools variables
-set(top_srcdir ${CMAKE_CURRENT_SOURCE_DIR})
-set(top_builddir ${CMAKE_CURRENT_BINARY_DIR})
-
-# AC_INIT variables
-set(PACKAGE_NAME "${PROJECT_NAME}")
-set(PACKAGE_TARNAME "chocolate-doom")
-set(PACKAGE_VERSION "${PROJECT_VERSION}")
-set(PACKAGE_STRING "${PROJECT_NAME} ${PROJECT_VERSION}")
-set(PACKAGE_BUGREPORT "chocolate-doom-dev-list@chocolate-doom.org")
-
-string(REGEX REPLACE " Doom$" "" PACKAGE_SHORTNAME "${PACKAGE_NAME}")
-set(PACKAGE_COPYRIGHT "Copyright (C) 1993-2017")
-set(PACKAGE_LICENSE "GNU General Public License, version 2")
-
-# Any settings that should apply to all targets in this directory and all
-# subdirectories should go here.  Use judiciously.
-if(MSVC)
-    add_definitions("/D_CRT_SECURE_NO_WARNINGS" "/D_CRT_SECURE_NO_DEPRECATE"
-                    "/D_CRT_NONSTDC_NO_DEPRECATE")
+if (PICO_SDK)
+    set(BINARIES doom)
 else()
-    #add_compile_options("-Wall" "-Wdeclaration-after-statement" "-Wredundant-decls")
-    add_compile_options("-Wall" "-Wredundant-decls")
+    set(BINARIES doom setup)
 endif()
 
-# Note PICO_SDK path is set by the SDK initialization if it occurs above
+add_subdirectory(adpcm-xq)
+
+foreach(SUBDIR ${BINARIES})
+    add_subdirectory("${SUBDIR}")
+endforeach()
+
+cmake_policy(SET CMP0076 NEW)
+
+if (NOT PICO_SDK)
+    set(I_PLATFORM sdl)
+else()
+    set(I_PLATFORM pico)
+endif()
+
+add_library(common INTERFACE)
+target_sources(common INTERFACE
+    i_main.c
+    i_system.h
+    m_argv.c             m_argv.h
+    m_misc.c             m_misc.h)
+
+target_compile_definitions(common INTERFACE
+        #HACK_FINALE_E1M1=1
+        #HACK_FINALE_SHAREWARE=1
+        #DEBUG_MOBJ=1
+)
+
+if (NOT PICO_SDK)
+    add_library(common_sdl INTERFACE)
+    target_sources(common_sdl INTERFACE
+            i_system.c
+    )
+else()
+    add_subdirectory(pico)
+endif()
+
+target_link_libraries(common INTERFACE common_${I_PLATFORM})
+
 if (NOT PICO_SDK)
     find_package(SDL2 2.0.1 REQUIRED)
     find_package(SDL2_mixer 2.0.0 REQUIRED)
     find_package(SDL2_net 2.0.0 REQUIRED)
 
-    # Check for libsamplerate.
-    find_package(samplerate)
-    if(SAMPLERATE_FOUND)
-        set(HAVE_LIBSAMPLERATE TRUE)
-    endif()
+    set(DEDSERV_FILES
+        d_dedicated.c
+        d_mode.c             d_mode.h
+        i_timer.c            i_timer.h
+        net_common.c         net_common.h
+        net_dedicated.c      net_dedicated.h
+        net_io.c             net_io.h
+        net_packet.c         net_packet.h
+        net_sdl.c            net_sdl.h
+        net_query.c          net_query.h
+        net_server.c         net_server.h
+        net_structrw.c       net_structrw.h
+        z_native.c           z_zone.h)
 
-    # Check for libpng.
-    find_package(PNG)
-    if(PNG_FOUND)
-        set(HAVE_LIBPNG TRUE)
-    endif()
+    add_executable("${PROGRAM_PREFIX}server" WIN32 ${COMMON_SOURCE_FILES} ${DEDSERV_FILES})
+    target_include_directories("${PROGRAM_PREFIX}server"
+                               PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/../")
+    target_link_libraries("${PROGRAM_PREFIX}server" common SDL2::SDL2main SDL2::net)
 endif()
 
-set(HAVE_MMAP 1)
-find_package(m)
+add_library(game INTERFACE)
+target_sources(game INTERFACE
+    aes_prng.c          aes_prng.h
+    d_event.c           d_event.h
+                        doomkeys.h
+                        doomtype.h
+    d_iwad.c            d_iwad.h
+    d_loop.c            d_loop.h
+    d_mode.c            d_mode.h
+                        d_ticcmd.h
+    deh_str.c           deh_str.h
+    gusconf.c           gusconf.h
+    i_cdmus.h
+    i_endoom.h
+    i_glob.h
+    i_input.h
+    i_joystick.h
+    i_swap.h
+    i_midipipe.h
+    i_sound.h
+    i_timer.h
+    i_video.h
+    i_videohr.h
+    midifile.c          midifile.h
+    mus2mid.c           mus2mid.h
+    m_bbox.c            m_bbox.h
+    m_cheat.c           m_cheat.h
+    m_config.c          m_config.h
+    m_controls.c        m_controls.h
+    m_fixed.c           m_fixed.h
 
-include(CheckSymbolExists)
-include(CheckIncludeFile)
-check_symbol_exists(strcasecmp "strings.h" HAVE_DECL_STRCASECMP)
-check_symbol_exists(strncasecmp "strings.h" HAVE_DECL_STRNCASECMP)
-check_include_file("dirent.h" HAVE_DIRENT_H)
+    net_client.c        net_client.h
+    sha1.c              sha1.h
+    memio.c             memio.h
+    tables.c            tables.h
+    v_diskicon.c        v_diskicon.h
+    v_video.c           v_video.h
+                        v_patch.h
+    w_checksum.c        w_checksum.h
+    w_main.c            w_main.h
+    w_wad.c             w_wad.h
+    w_file.c            w_file.h
+        w_file_posix.c
+        w_file_memory.c
 
-string(CONCAT WINDOWS_RC_VERSION "${PROJECT_VERSION_MAJOR}, "
-    "${PROJECT_VERSION_MINOR}, ${PROJECT_VERSION_PATCH}, 0")
+    w_merge.c           w_merge.h
+    z_zone.c            z_zone.h
 
-# Without a hyphen. This is used for the bash-completion scripts.
-string(TOLOWER "${PACKAGE_SHORTNAME}" PROGRAM_SPREFIX)
+    i_oplmusic.c
+    i_sound.c
+)
 
-# With a hyphen, used almost everywhere else.
-set(PROGRAM_PREFIX "${PROGRAM_SPREFIX}-")
+if (NOT PICO_SDK)
+    add_library(game_sdl INTERFACE)
+    target_sources(game_sdl INTERFACE
+            net_common.c        net_common.h
+            net_dedicated.c     net_dedicated.h
+            net_defs.h
+            net_gui.c           net_gui.h
+            net_io.c            net_io.h
+            net_loop.c          net_loop.h
+            net_packet.c        net_packet.h
+            net_query.c         net_query.h
+            net_sdl.c           net_sdl.h
+            net_server.c        net_server.h
+            net_structrw.c      net_structrw.h
 
-configure_file(cmake/config.h.cin config.h)
+            w_file_stdc.c
+            w_file_win32.c
 
-configure_file(src/resource.rc.in src/resource.rc)
-configure_file(src/setup-res.rc.in src/setup-res.rc)
-configure_file(src/setup/setup-manifest.xml.in src/setup/setup-manifest.xml)
+            i_cdmus.c
+            i_endoom.c
+            i_glob.c
+            i_input.c
+            i_joystick.c
 
-foreach(SUBDIR textscreen midiproc opl pcsound src)
-    add_subdirectory("${SUBDIR}")
-endforeach()
+            i_midipipe.c
+            i_musicpack.c
+            i_pcsound.c
+            i_sdlmusic.c
+            i_sdlsound.c
+            i_timer.c
+            i_video.c
+            i_videohr.c
+        )
+else()
+    add_library(game_pico INTERFACE)
+endif()
+
+target_link_libraries(game INTERFACE game_${I_PLATFORM})
+if(MSVC)
+    target_sources(game INTERFACE
+         "../win32/win_opendir.c" "../win32/win_opendir.h")
+endif()
+
+target_link_libraries(game INTERFACE common opl)
+
+add_library(game_deh INTERFACE)
+target_sources(game_deh INTERFACE
+                        deh_defs.h
+    deh_io.c            deh_io.h
+    deh_main.c          deh_main.h
+    deh_mapping.c       deh_mapping.h
+    deh_text.c)
+
+target_link_libraries(game_deh INTERFACE game)
+
+if (NOT PICO_SDK)
+    set(EXTRA_LIBS SDL2::SDL2main SDL2::SDL2 SDL2::mixer SDL2::net textscreen pcsound)
+    if(SAMPLERATE_FOUND)
+        list(APPEND EXTRA_LIBS samplerate::samplerate)
+    endif()
+    if(PNG_FOUND)
+        list(APPEND EXTRA_LIBS PNG::PNG)
+    endif()
+
+    if ("doom" IN_LIST BINARIES)
+        if(WIN32)
+            add_executable("${PROGRAM_PREFIX}doom" WIN32 "${CMAKE_CURRENT_BINARY_DIR}/resource.rc")
+        else()
+            add_executable("${PROGRAM_PREFIX}doom")
+        endif()
+        target_link_libraries("${PROGRAM_PREFIX}doom" PRIVATE game_deh)
+        target_include_directories("${PROGRAM_PREFIX}doom"
+                                   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/../")
+        target_link_libraries("${PROGRAM_PREFIX}doom" PRIVATE doom ${EXTRA_LIBS})
+        if(MSVC)
+            set_target_properties("${PROGRAM_PREFIX}doom" PROPERTIES
+                                  LINK_FLAGS "/MANIFEST:NO")
+        endif()
+    endif()
+
+    if ("setup" IN_LIST BINARIES)
+        set(SETUP_FILES
+            deh_str.c           deh_str.h
+            d_mode.c            d_mode.h
+            d_iwad.c            d_iwad.h
+            i_timer.c           i_timer.h
+            m_config.c          m_config.h
+            m_controls.c        m_controls.h
+            net_io.c            net_io.h
+            net_packet.c        net_packet.h
+            net_sdl.c           net_sdl.h
+            net_query.c         net_query.h
+            net_structrw.c      net_structrw.h
+            z_native.c          z_zone.h)
+
+        if(WIN32)
+            add_executable("${PROGRAM_PREFIX}setup" WIN32 ${SETUP_FILES} "${CMAKE_CURRENT_BINARY_DIR}/setup-res.rc")
+        else()
+            add_executable("${PROGRAM_PREFIX}setup" ${SETUP_FILES} )
+        endif()
+        target_link_libraries("${PROGRAM_PREFIX}setup" PRIVATE setup common)
+        target_include_directories("${PROGRAM_PREFIX}setup"
+                                   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/../")
+        target_link_libraries("${PROGRAM_PREFIX}setup" PRIVATE SDL2::SDL2main SDL2::SDL2 SDL2::mixer SDL2::net textscreen)
+        if(MSVC)
+            set_target_properties("${PROGRAM_PREFIX}setup" PROPERTIES
+                                  LINK_FLAGS "/MANIFEST:NO")
+        endif()
+    endif()
+
+    add_executable(midiread midifile.c z_native.c i_system.c m_argv.c m_misc.c)
+    target_compile_definitions(midiread PRIVATE "-DTEST")
+    target_include_directories(midiread PRIVATE "." "${CMAKE_CURRENT_BINARY_DIR}/../")
+    target_link_libraries(midiread SDL2::SDL2main SDL2::SDL2)
+
+    add_executable(mus2mid mus2mid.c memio.c z_native.c i_system.c m_argv.c m_misc.c)
+    target_compile_definitions(mus2mid PRIVATE "-DSTANDALONE")
+    target_include_directories(mus2mid PRIVATE "." "${CMAKE_CURRENT_BINARY_DIR}/../")
+    target_link_libraries(mus2mid SDL2::SDL2main SDL2::SDL2)
+endif()
+
+add_library(small_doom_common INTERFACE)
+target_link_libraries(small_doom_common INTERFACE adpcm-lib)
+
+target_compile_definitions(small_doom_common INTERFACE
+        SHRINK_MOBJ=1
+        DOOM_ONLY=1
+        DOOM_SMALL=1
+        DOOM_CONST=1
+        SOUND_LOW_PASS=1
+        NUM_SOUND_CHANNELS=8
+        NO_USE_CHECKSUM=1
+        NO_USE_RELOAD=1
+        USE_SINGLE_IWAD=1
+        NO_USE_WIPE=1
+        NO_USE_JOYSTICK=1
+        NO_USE_DEH=1
+        NO_USE_MUSIC_PACKS=1
+        USE_FLAT_MAX_256=1
+        USE_MEMMAP_ONLY=1
+        USE_LIGHTMAP_INDEXES=1
+        USE_ERASE_FRAME=1
+        NO_DRAW_MID=1
+        NO_DRAW_TOP=1
+        NO_DRAW_BOTTOM=1
+        NO_DRAW_MASKED=1
+        NO_DRAW_SKY=1
+        NO_DRAW_SPRITES=1
+        NO_DRAW_PSPRITES=1
+        NO_VISPLANE_GUTS=1
+        NO_VISPLANE_CACHES=1
+        NO_DRAWSEGS=1
+        NO_VISSPRITES=1
+        NO_MASKED_FLOOR_CLIP=1
+        PD_DRAW_COLUMNS=1
+        PD_DRAW_MARKERS=1
+        PD_DRAW_PLANES=1
+        PD_SCALE_SORT=1
+        PD_CLIP_WALLS=1
+        PD_QUANTIZE=1
+        PD_SANITY=1
+        PD_COLUMNS=1
+        PICO_DOOM=1
+        NO_USE_DS_COLORMAP=1
+        NO_USE_DC_COLORMAP=1
+        USE_READONLY_MMAP=1
+        NO_USE_TIMIDITY=1
+        NO_USE_GUS=1
+        NO_USE_LIBSAMPLERATE=1
+        EMU8950_NO_WAVE_TABLE_MAP=1
+        EMU8950_NO_TLL=1
+        EMU8950_NO_FLOAT=1
+        EMU8950_NO_TIMER=1
+        EMU8950_NO_TEST_FLAG=1
+        EMU8950_SIMPLER_NOISE=1
+        EMU8950_SHORT_NOISE_UPDATE_CHECK=1
+        EMU8950_LINEAR_SKIP=1
+        EMU8950_LINEAR_END_OF_NOTE_OPTIMIZATION=1
+        EMU8950_NO_PERCUSSION_MODE=1
+        EMU8950_LINEAR=1
+        EMU8950_ASM=1
+        NO_USE_STATE_MISC=1
+        USE_RAW_MAPNODE=1
+        USE_RAW_MAPVERTEX=1
+        USE_RAW_MAPSEG=1
+        USE_RAW_MAPLINEDEF=1
+        USE_RAW_MAPTHING=1
+        USE_INDEX_LINEBUFFER=1
+        NO_USE_ZLIGHT=1
+        NO_Z_ZONE_ID=1
+        Z_MALOOC_EXTRA_DATA=1
+        USE_THINKER_POOL=1
+        NO_INTERCEPTS_OVERRUN=1
+        TEMP_IMMUTABLE_DISABLED=1
+        USE_CONST_SFX=1
+        USE_CONST_MUSIC=1
+        NO_DEMO_RECORDING=1
+        PICO_NO_TIMING_DEMO=1
+        NO_USE_EXIT=1
+        PICO_DEBUG_PIN_BASE=18
+        PICO_DEBUG_PIN_COUNT=2
+)
+
+target_compile_options(small_doom_common INTERFACE
+        -Wall
+        -Wno-unused-function
+        -Wno-unused-but-set-variable
+        -Wno-unused-variable
+)
+
+if (TARGET chocolate-doom)
+    target_compile_definitions(chocolate-doom PRIVATE
+        USE_FLAT_MAX_256=1
+    )
+endif()
+
+function(add_doom_tiny SUFFIX RENDER_LIB)
+    add_executable(doom_tiny${SUFFIX})
+    target_link_libraries(doom_tiny${SUFFIX} PRIVATE game)
+
+    target_sources(doom_tiny${SUFFIX} PRIVATE
+            tiny_huff.c
+            musx_decoder.c
+            image_decoder.c
+            )
+    target_include_directories(doom_tiny${SUFFIX} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/../")
+    target_link_libraries(doom_tiny${SUFFIX} PRIVATE doom ${EXTRA_LIBS})
+    target_link_libraries(doom_tiny${SUFFIX} PRIVATE small_doom_common)
+
+    if (PICO_SDK)
+        pico_enable_stdio_usb(doom_tiny${SUFFIX} 1)
+        pico_enable_stdio_uart(doom_tiny${SUFFIX} 1)
+        target_link_libraries(doom_tiny${SUFFIX} PRIVATE hardware_timer)
+        pico_set_float_implementation(doom_tiny${SUFFIX} none)
+        pico_set_double_implementation(doom_tiny${SUFFIX} none)
+        pico_add_extra_outputs(doom_tiny${SUFFIX})
+    endif()
+
+    target_compile_options(doom_tiny${SUFFIX} PRIVATE
+            -Wno-format-truncation)
+    target_compile_definitions(doom_tiny${SUFFIX} PRIVATE
+        DOOM_TINY=1
+        EMU8950_SLOT_RENDER=1
+        SHRINK_MOBJ=1
+        NO_RDRAW=1
+        PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
+        PICO_TIME_DEFAULT_ALARM_POOL_MAX_TIMERS=1
+        PICO_DISABLE_SHARED_IRQ_HANDLERS=1
+        PICO_USE_OPTIMISTIC_SBRK=1
+        USE_EMU8950_OPL=1
+        USE_DIRECT_MIDI_LUMP=1
+        NO_USE_NET=1
+        USE_PICO_NET=1
+        PICO_DEFAULT_I2C=1
+        PICO_DEFAULT_I2C_SDA_PIN=18
+        PICO_DEFAULT_I2C_SCL_PIN=19
+        PICO_AUDIO_I2S_DATA_PIN=20
+        PICO_AUDIO_I2S_CLOCK_PIN_BASE=21
+        $<$<BOOL:${PICO_ON_DEVICE}>:NO_FILE_ACCESS=1>
+        SAVE_COMPRESSED=1
+        LOAD_COMPRESSED=1
+        NO_USE_ARGS=1
+        NO_USE_SAVE_CONFIG=1
+        NO_USE_FLOAT=1
+        USE_VANILLA_KEYBOARD_MAPPING_ONLY=1
+        NO_USE_LOADING_DISK=1
+        USE_WHD=1
+        NO_Z_MALLOC_USER_PTR=1
+        FIXED_SCREENWIDTH=1
+        FLOOR_CEILING_CLIP_8BIT=1
+        USE_MUSX=1
+        MUSX_COMPRESSED=1
+        NO_SCREENSHOT=1
+        NO_USE_BOUND_CONFIG=1
+        USE_FPS=1
+        USE_MEMORY_WAD=1
+        PICO_DEBUG_MALLOC=1
+        EMU8950_NO_RATECONV=1
+        PICO_CORE1_STACK_SIZE=0x380
+        NO_IERROR=1
+    )
+    if (PICO_ON_DEVICE)
+        target_compile_options(doom_tiny${SUFFIX} PRIVATE -fno-common -fdata-sections -Wl,--sort-section=alignment)
+        target_compile_definitions(doom_tiny${SUFFIX} PRIVATE
+                NO_ZONE_DEBUG=1
+                )
+    endif()
+    if (FORCE_DEBUG)
+        target_compile_options(doom_tiny${SUFFIX} PRIVATE -g)
+    endif()
+    target_link_libraries(doom_tiny${SUFFIX} PRIVATE ${RENDER_LIB})
+endfunction()
+
+add_subdirectory(whd_gen)
+
+add_library(render_newhope INTERFACE)
+target_sources(render_newhope INTERFACE
+        pd_render.cpp
+        )
+target_compile_definitions(render_newhope INTERFACE
+        PICODOOM_RENDER_NEWHOPE=1
+        MERGE_DISTSCALE0_INTO_VIEWCOSSINANGLE=1
+        NO_USE_ZLIGHT=1
+        PICO_SCANVIDEO_SCANLINE_BUFFER_COUNT=4
+        PICO_SCANVIDEO_LINKED_SCANLINE_BUFFERS=1
+        PICO_SCANVIDEO_SCANLINE_RELEASE_FUNCTION=1
+        )
+if (PICO_ON_DEVICE)
+    target_compile_definitions(render_newhope INTERFACE
+            PICO_SCANVIDEO_MAX_SCANLINE_BUFFER_WORDS=128
+    )
+else()
+    target_compile_definitions(render_newhope INTERFACE
+            PICO_SCANVIDEO_MAX_SCANLINE_BUFFER_WORDS=324
+    )
+endif()
+
+if (PICO_SDK)
+    add_doom_tiny("" render_newhope)
+    target_compile_definitions(doom_tiny PRIVATE
+            TINY_WAD_ADDR=0x10040000
+    )
+
+    add_doom_tiny(_nost render_newhope)
+    target_compile_definitions(doom_tiny_nost PRIVATE
+            TINY_WAD_ADDR=0x10040000
+            )
+endif()
