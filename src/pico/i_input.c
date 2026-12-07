@@ -39,7 +39,7 @@
 bi_decl(bi_program_feature("USB keyboard support"));
 #endif
 
-// Распиновка тактовых кнопок по схеме «Мини-консоль PicoDoom (DashOne RU)»
+// Распиновка тактовых кнопок (MENU перенесён на GPIO 7 по запросу)
 #define BTN_PIN_B        2   // B BUTTON -> Fire (KEY_RCTRL)
 #define BTN_PIN_A        3   // A BUTTON -> Use / Open (' ')
 #define BTN_PIN_MAP      4   // MAP BUTTON -> Map (KEY_TAB)
@@ -47,7 +47,7 @@ bi_decl(bi_program_feature("USB keyboard support"));
 #define BTN_PIN_RIGHT    7   // RIGHT BUTTON -> Turn Right (KEY_RIGHTARROW)
 #define BTN_PIN_FORWARD  8   // FORWARD BUTTON -> Move Forward (KEY_UPARROW)
 #define BTN_PIN_BACKWARD 9   // BACKWARD BUTTON -> Move Backward (KEY_DOWNARROW)
-#define BTN_PIN_MENU     17  // MENU BUTTON -> Menu / ESC (KEY_ESCAPE)
+#define BTN_PIN_MENU     7   // MENU BUTTON -> Menu / ESC (KEY_ESCAPE)
 
 typedef struct {
     uint gpio;
@@ -426,7 +426,7 @@ static void dashone_buttons_poll(void) {
         dashone_btn_t *btn = &dashone_buttons[i];
         bool raw_pressed = !gpio_get(btn->gpio);
         if (raw_pressed != btn->pressed) {
-            if (absolute_time_diff_us(btn->last_change, now) >= 10000) { // 10 ms debounce
+            if (absolute_time_diff_us(btn->last_change, now) >= 10000) {
                 btn->pressed = raw_pressed;
                 btn->last_change = now;
 
