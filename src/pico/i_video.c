@@ -14,10 +14,9 @@
 // GNU General Public License for more details.
 //
 // DESCRIPTION:
-//     Standalone ST7789V 320x240 SPI0 display test for rp2040-doom (no WAD/core1).
+//     ST7789V 320x240 SPI0 display test for rp2040-doom (full ST7789 init).
 //
 
-#if PICODOOM_RENDER_NEWHOPE
 #include <stdio.h>
 #include <string.h>
 #include <limits.h>
@@ -56,7 +55,7 @@
 #define ST7789_SPI_INST spi0
 #endif
 #ifndef ST7789_SPI_BAUDRATE
-#define ST7789_SPI_BAUDRATE (24 * 1000 * 1000)
+#define ST7789_SPI_BAUDRATE (16 * 1000 * 1000)
 #endif
 #ifndef ST7789_PIN_MISO
 #define ST7789_PIN_MISO 16
@@ -181,7 +180,7 @@ static void st7789_set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1
 
 static void st7789_init_hw(void) {
     spi_init(ST7789_SPI_INST, ST7789_SPI_BAUDRATE);
-    spi_set_format(ST7789_SPI_INST, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+    spi_set_format(ST7789_SPI_INST, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
 
     gpio_set_function(ST7789_PIN_SCK, GPIO_FUNC_SPI);
     gpio_set_function(ST7789_PIN_MOSI, GPIO_FUNC_SPI);
@@ -200,16 +199,46 @@ static void st7789_init_hw(void) {
     if (ST7789_PIN_RST >= 0) {
         gpio_init(ST7789_PIN_RST);
         gpio_set_dir(ST7789_PIN_RST, GPIO_OUT);
-        gpio_put(ST7789_PIN_RST, 0);
-        sleep_ms(30);
         gpio_put(ST7789_PIN_RST, 1);
-        sleep_ms(120);
+        sleep_ms(20);
+        gpio_put(ST7789_PIN_RST, 0);
+        sleep_ms(40);
+        gpio_put(ST7789_PIN_RST, 1);
+        sleep_ms(150);
     }
 
     lcd_write_cmd(0x01); // SWRESET
-    sleep_ms(120);
+    sleep_ms(150);
     lcd_write_cmd(0x11); // SLPOUT
-    sleep_ms(120);
+    sleep_ms(150);
+
+    // Порог/питание и режимы ST7789V
+    static const uint8_t porctrl[] = { 0x0C, 0x0C, 0x00, 0x33, 0x33 };
+    lcd_write_cmd_data(0xB2, porctrl, sizeof(porctrl));
+
+    static const uint8_t gctrl[] = { 0x35 };
+    lcd_write_cmd_data(0xB7, gctrl, sizeof(gctrl));
+
+    static const uint8_t vcoms[] = { 0x19 };
+    lcd_write_cmd_data(0xBB, vcoms, sizeof(vcoms));
+
+    static const uint8_t lcmctrl[] = { 0x2C };
+    lcd_write_cmd_data(0xC0, lcmctrl, sizeof(lcmctrl));
+
+    static const uint8_t vdvvrhen[] = { 0x01 };
+    lcd_write_cmd_data(0xC2, vdvvrhen, sizeof(vdvvrhen));
+
+    static const uint8_t vrhs[] = { 0x12 };
+    lcd_write_cmd_data(0xC3, vrhs, sizeof(vrhs));
+
+    static const uint8_t vdvs[] = { 0x20 };
+    lcd_write_cmd_data(0xC4, vdvs, sizeof(vdvs));
+
+    static const uint8_t frctrl2[] = { 0x0F };
+    lcd_write_cmd_data(0xC6, frctrl2, sizeof(frctrl2));
+
+    static const uint8_t pwctrl1[] = { 0xA4, 0xA1 };
+    lcd_write_cmd_data(0xD0, pwctrl1, sizeof(pwctrl1));
 
     uint8_t colmod = 0x55; // 16-bit RGB565
     lcd_write_cmd_data(0x3A, &colmod, 1);
@@ -221,7 +250,7 @@ static void st7789_init_hw(void) {
     lcd_write_cmd(0x13); // NORON
     sleep_ms(10);
     lcd_write_cmd(0x29); // DISPON
-    sleep_ms(20);
+    sleep_ms(50);
 }
 
 static void st7789_fill_solid(uint16_t color_be) {
@@ -235,14 +264,16 @@ static void st7789_fill_solid(uint16_t color_be) {
 }
 
 static void st7789_run_test_pattern(void) {
-    st7789_fill_solid(rgb888_to_st7789_be(220, 20, 20));  // Красный
-    sleep_ms(800);
-    st7789_fill_solid(rgb888_to_st7789_be(20, 220, 20));  // Зелёный
-    sleep_ms(800);
-    st7789_fill_solid(rgb888_to_st7789_be(20, 60, 240));  // Синий
-    sleep_ms(800);
-    st7789_fill_solid(rgb888_to_st7789_be(240, 220, 20)); // Жёлтый
-    sleep_ms(800);
+    while (true) {
+        st7789_fill_solid(rgb888_to_st7789_be(220, 20, 20));  // Красный
+        sleep_ms(800);
+        st7789_fill_solid(rgb888_to_st7789_be(20, 220, 20));  // Зелёный
+        sleep_ms(800);
+        st7789_fill_solid(rgb888_to_st7789_be(20, 60, 240));  // Синий
+        sleep_ms(800);
+        st7789_fill_solid(rgb888_to_st7789_be(240, 220, 20)); // Жёлтый
+        sleep_ms(800);
+    }
 }
 #endif
 
@@ -286,5 +317,3 @@ void I_Endoom(byte *endoom_data) {
 void I_GraphicsCheckCommandLine(void) {}
 void I_CheckIsScreensaver(void) {}
 void I_DisplayFPSDots(boolean dots_on) { (void)dots_on; }
-
-#endif
