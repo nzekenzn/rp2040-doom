@@ -21,6 +21,15 @@ if (PICO_ON_DEVICE)
     target_compile_definitions(common_pico INTERFACE
             PICO_HEAP_SIZE=0
             USE_ZONE_FOR_MALLOC=1
+            ST7789_SPI_INST=spi0
+            ST7789_SPI_BAUDRATE=16000000
+            ST7789_PIN_MISO=16
+            ST7789_PIN_CS=17
+            ST7789_PIN_SCK=18
+            ST7789_PIN_MOSI=19
+            ST7789_PIN_DC=20
+            ST7789_PIN_RST=21
+            ST7789_PIN_BL=-1
     )
     target_link_libraries(common_pico INTERFACE hardware_i2c hardware_spi hardware_dma)
 endif()
