@@ -14,7 +14,7 @@
 // GNU General Public License for more details.
 //
 // DESCRIPTION:
-//	DOOM graphics stuff for Pico (320x240 ST7789V SPI LCD - DashOne pinout).
+//	DOOM graphics stuff for Pico (320x240 ST7789V SPI LCD + 3s LOADING splash).
 //
 
 #if PICODOOM_RENDER_NEWHOPE
@@ -54,7 +54,7 @@
 #include "hardware/structs/xip_ctrl.h"
 #endif
 
-// Распиновка по схеме dmscheme.png (правый ряд RP2040, SPI0)
+// Распиновка по схеме (spi0, правый ряд RP2040)
 #ifndef ST7789_SPI_INST
 #define ST7789_SPI_INST spi0
 #endif
@@ -88,6 +88,7 @@
 
 #define LCD_WIDTH 320
 #define LCD_HEIGHT 240
+#define LOADING_SPLASH_MS 3000
 
 static inline uint16_t rgb888_to_st7789_be(int r, int g, int b) {
     if (r < 0) r = 0; else if (r > 255) r = 255;
@@ -118,6 +119,7 @@ static uint16_t __aligned(4) line_buf[LCD_WIDTH];
 
 semaphore_t render_frame_ready, display_frame_freed;
 semaphore_t core1_launch;
+static volatile bool splash_active = false;
 
 uint8_t *text_screen_data;
 static uint32_t *text_scanline_buffer_start;
@@ -283,6 +285,62 @@ static void st7789_send_line(const uint16_t *pixels, int count) {
     }
     while (spi_is_busy(ST7789_SPI_INST)) tight_loop_contents();
     lcd_cs_deselect();
+}
+
+// Простой 5x7 шрифт для надписи "LOADING"
+static const uint8_t glyph_L[7] = { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F };
+static const uint8_t glyph_O[7] = { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E };
+static const uint8_t glyph_A[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 };
+static const uint8_t glyph_D[7] = { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E };
+static const uint8_t glyph_I[7] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1F };
+static const uint8_t glyph_N[7] = { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 };
+static const uint8_t glyph_G[7] = { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F };
+
+static const uint8_t *loading_glyphs[7] = {
+    glyph_L, glyph_O, glyph_A, glyph_D, glyph_I, glyph_N, glyph_G
+};
+
+static void st7789_draw_loading_splash(void) {
+    const uint16_t bg_color = rgb888_to_st7789_be(10, 20, 60);
+    const uint16_t fg_color = rgb888_to_st7789_be(255, 230, 40);
+
+    // Масштаб шрифта 4x: 7 символов * (5*4 + 1*4) - 1*4 = 164 px ширины, 28 px высоты
+    const int scale = 4;
+    const int char_w = 5 * scale;
+    const int char_h = 7 * scale;
+    const int advance = 6 * scale;
+    const int total_w = 7 * advance - scale;
+    const int start_x = (LCD_WIDTH - total_w) / 2;
+    const int start_y = (LCD_HEIGHT - char_h) / 2;
+
+    st7789_set_window(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);
+
+    for (int y = 0; y < LCD_HEIGHT; y++) {
+        for (int x = 0; x < LCD_WIDTH; x++) {
+            line_buf[x] = bg_color;
+        }
+        if (y >= start_y && y < start_y + char_h) {
+            int gy = (y - start_y) / scale;
+            for (int c = 0; c < 7; c++) {
+                int cx0 = start_x + c * advance;
+                if (x_in_range: 1) {
+                    const uint8_t *g = loading_glyphs[c];
+                    uint8_t row_bits = g[gy];
+                    for (int gx = 0; gx < 5; gx++) {
+                        if (row_bits & (1u << (4 - gx))) {
+                            for (int sx = 0; sx < scale; sx++) {
+                                int px = cx0 + gx * scale + sx;
+                                if (px >= 0 && px < LCD_WIDTH) {
+                                    line_buf[px] = fg_color;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        st7789_send_line(line_buf, LCD_WIDTH);
+    }
 }
 #endif
 
@@ -519,234 +577,4 @@ static inline uint draw_vpatch(uint16_t *dest, patch_t *patch, vpatchlist_t *vp,
     }
     if (repeat) {
         if (vp->entry.patch_handle == VPATCH_M_THERMM) w--;
-        for (int i = 0; i < repeat * w; i++) {
-            dest[w + i] = dest[i];
-        }
-    }
-    return data - data0;
-}
-
-void __noinline new_frame_init_overlays_palette_and_wipe() {
-    if (display_video_type >= FIRST_VIDEO_TYPE_WITH_OVERLAYS) {
-        memset(vpatchlists->vpatch_next, 0, sizeof(vpatchlists->vpatch_next));
-        memset(vpatchlists->vpatch_starters, 0, sizeof(vpatchlists->vpatch_starters));
-        memset(vpatchlists->vpatch_doff, 0, sizeof(vpatchlists->vpatch_doff));
-        vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
-        for (int i = overlays->header.size - 1; i > 0; i--) {
-            assert(overlays[i].entry.y < count_of(vpatchlists->vpatch_starters));
-            vpatchlists->vpatch_next[i] = vpatchlists->vpatch_starters[overlays[i].entry.y];
-            vpatchlists->vpatch_starters[overlays[i].entry.y] = i;
-        }
-        if (next_pal != -1) {
-            static const uint8_t *playpal;
-            static bool calculate_palettes;
-            if (!playpal) {
-                lumpindex_t l = W_GetNumForName("PLAYPAL");
-                playpal = W_CacheLumpNum(l, PU_STATIC);
-                calculate_palettes = W_LumpLength(l) == 768;
-            }
-            if (!calculate_palettes || !next_pal) {
-                const uint8_t *doompalette = playpal + next_pal * 768;
-                for (int i = 0; i < 256; i++) {
-                    int r = *doompalette++;
-                    int g = *doompalette++;
-                    int b = *doompalette++;
-                    if (usegamma) {
-                        r = gammatable[usegamma - 1][r];
-                        g = gammatable[usegamma - 1][g];
-                        b = gammatable[usegamma - 1][b];
-                    }
-                    palette[i] = rgb888_to_st7789_be(r, g, b);
-                }
-            } else {
-                int mul, r0, g0, b0;
-                if (next_pal < 9) {
-                    mul = next_pal * 65536 / 9;
-                    r0 = 255; g0 = b0 = 0;
-                } else if (next_pal < 13) {
-                    mul = (next_pal - 8) * 65536 / 8;
-                    r0 = 215; g0 = 186; b0 = 69;
-                } else {
-                    mul = 65536 / 8;
-                    r0 = b0 = 0; g0 = 256;
-                }
-                const uint8_t *doompalette = playpal;
-                for (int i = 0; i < 256; i++) {
-                    int r = *doompalette++;
-                    int g = *doompalette++;
-                    int b = *doompalette++;
-                    r += ((r0 - r) * mul) >> 16;
-                    g += ((g0 - g) * mul) >> 16;
-                    b += ((b0 - b) * mul) >> 16;
-                    palette[i] = rgb888_to_st7789_be(r, g, b);
-                }
-            }
-            next_pal = -1;
-            assert(vpatch_type(stbar) == vp4_solid);
-            for (int i = 0; i < NUM_SHARED_PALETTES; i++) {
-                patch_t *patch = resolve_vpatch_handle(vpatch_for_shared_palette[i]);
-                assert(vpatch_colorcount(patch) <= 16);
-                assert(vpatch_has_shared_palette(patch));
-                for (int j = 0; j < 16; j++) {
-                    shared_pal[i][j] = palette[vpatch_palette(patch)[j]];
-                }
-            }
-        }
-        if (display_video_type == VIDEO_TYPE_WIPE) {
-            if (wipe_min <= 200) {
-                bool regular = display_overlay_index;
-                int new_wipe_min = 200;
-                for (int i = 0; i < SCREENWIDTH; i++) {
-                    int v;
-                    if (wipe_yoffsets_raw[i] < 0) {
-                        if (regular) {
-                            wipe_yoffsets_raw[i]++;
-                        }
-                        v = 0;
-                    } else {
-                        int dy = (wipe_yoffsets_raw[i] < 16) ? (1 + wipe_yoffsets_raw[i] + regular) / 2 : 4;
-                        if (wipe_yoffsets_raw[i] + dy > 200) {
-                            v = 200;
-                        } else {
-                            wipe_yoffsets_raw[i] += dy;
-                            v = wipe_yoffsets_raw[i];
-                        }
-                    }
-                    wipe_yoffsets[i] = v;
-                    if (v < new_wipe_min) new_wipe_min = v;
-                }
-                assert(new_wipe_min >= wipe_min);
-                wipe_min = new_wipe_min;
-            }
-        }
-    }
-}
-
-void __no_inline_not_in_flash_func(new_frame_stuff)() {
-    if (sem_available(&render_frame_ready)) {
-        sem_acquire_blocking(&render_frame_ready);
-        display_video_type = next_video_type;
-        display_frame_index = next_frame_index;
-        display_overlay_index = next_overlay_index;
-#if !DEMO1_ONLY
-        video_scroll = next_video_scroll;
-#endif
-        sem_release(&display_frame_freed);
-    } else {
-#if !DEMO1_ONLY
-        video_scroll = NULL;
-#endif
-    }
-    if (display_video_type != VIDEO_TYPE_SAVING) {
-        new_frame_init_overlays_palette_and_wipe();
-    }
-}
-
-static void lcd_render_and_flush_frame(void) {
-    new_frame_stuff();
-
-#if PICO_ON_DEVICE
-    st7789_set_window(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);
-#endif
-
-    for (int scanline = 0; scanline < LCD_HEIGHT; scanline++) {
-        scanline_func fn = scanline_funcs[display_video_type];
-        if (fn) {
-            fn(line_buf, scanline);
-        } else {
-            memset(line_buf, 0, LCD_WIDTH * sizeof(uint16_t));
-        }
-
-        if (display_video_type >= FIRST_VIDEO_TYPE_WITH_OVERLAYS) {
-            assert(scanline < (int)count_of(vpatchlists->vpatch_starters));
-            int prev = 0;
-            for (int vp = vpatchlists->vpatch_starters[scanline]; vp;) {
-                int next = vpatchlists->vpatch_next[vp];
-                while (vpatchlists->vpatch_next[prev] && vpatchlists->vpatch_next[prev] < vp) {
-                    prev = vpatchlists->vpatch_next[prev];
-                }
-                assert(prev != vp);
-                assert(vpatchlists->vpatch_next[prev] != vp);
-                vpatchlists->vpatch_next[vp] = vpatchlists->vpatch_next[prev];
-                vpatchlists->vpatch_next[prev] = vp;
-                prev = vp;
-                vp = next;
-            }
-            vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
-            prev = 0;
-            for (int vp = vpatchlists->vpatch_next[prev]; vp; vp = vpatchlists->vpatch_next[prev]) {
-                patch_t *patch = resolve_vpatch_handle(overlays[vp].entry.patch_handle);
-                int yoff = scanline - overlays[vp].entry.y;
-                if (yoff < vpatch_height(patch)) {
-                    vpatchlists->vpatch_doff[vp] = draw_vpatch(line_buf, patch, &overlays[vp],
-                                                               vpatchlists->vpatch_doff[vp]);
-                    prev = vp;
-                } else {
-                    vpatchlists->vpatch_next[prev] = vpatchlists->vpatch_next[vp];
-                }
-            }
-        }
-
-#if PICO_ON_DEVICE
-        st7789_send_line(line_buf, LCD_WIDTH);
-#endif
-    }
-}
-
-static void core1() {
-#if PICO_ON_DEVICE
-    st7789_init_hw();
-#endif
-    sem_release(&core1_launch);
-    while (true) {
-        pd_core1_loop();
-        lcd_render_and_flush_frame();
-    }
-}
-
-void I_ShutdownGraphics(void) {}
-void I_StartFrame(void) {}
-void I_SetWindowTitle(const char *title) { (void)title; }
-void I_SetPaletteNum(int doompalette) { next_pal = doompalette; }
-void I_FinishUpdate(void) {}
-
-void I_InitGraphics(void) {
-    stbar = resolve_vpatch_handle(VPATCH_STBAR);
-    sem_init(&render_frame_ready, 0, 2);
-    sem_init(&display_frame_freed, 1, 2);
-    sem_init(&core1_launch, 0, 1);
-    pd_init();
-    multicore_launch_core1(core1);
-    sem_acquire_blocking(&core1_launch);
-#if USE_ZONE_FOR_MALLOC
-    disallow_core1_malloc = true;
-#endif
-    initialized = true;
-}
-
-void I_BindVideoVariables(void) {}
-
-void I_StartTic(void) {
-    if (!initialized) {
-        return;
-    }
-    I_GetEvent();
-}
-
-void I_UpdateNoBlit(void) {}
-int I_GetPaletteIndex(int r, int g, int b) {
-    (void)r; (void)g; (void)b;
-    return 0;
-}
-
-#if !NO_USE_ENDDOOM
-void I_Endoom(byte *endoom_data) {
-    (void)endoom_data;
-}
-#endif
-
-void I_GraphicsCheckCommandLine(void) {}
-void I_CheckIsScreensaver(void) {}
-void I_DisplayFPSDots(boolean dots_on) { (void)dots_on; }
-
-#endif
+        for (int i = 0; i < repeat * w; i++)
