@@ -275,6 +275,7 @@ if (NOT PICO_SDK)
             net_packet.c        net_packet.h
             net_sdl.c           net_sdl.h
             net_query.c         net_query.h
+            net_server.c        net_server.h
             net_structrw.c      net_structrw.h
             z_native.c          z_zone.h)
 
@@ -629,36 +630,26 @@ endif()
 
 if (PICO_SDK)
     add_doom_tiny("" render_newhope)
-    add_library(tiny_settings INTERFACE)
-    target_compile_definitions(tiny_settings INTERFACE
-            WHD_SUPER_TINY=1
-            DEMO1_ONLY=1
-            NO_USE_FINALE_CAST=1
-            NO_USE_FINALE_BUNNY=1
-    )
     target_compile_definitions(doom_tiny PRIVATE
-            TINY_WAD_ADDR=0x10040000
+            TINY_WAD_ADDR=0x10200000
     )
-    target_link_libraries(doom_tiny PRIVATE tiny_settings)
     add_doom_tiny(_nost render_newhope)
-
     target_compile_definitions(doom_tiny_nost PRIVATE
-            # NO_USE_FINALE_CAST=1 # note this is only used by doom II but doesnt take that much more space
-            TINY_WAD_ADDR=0x10048000
+            TINY_WAD_ADDR=0x10200000
             )
     if (PICO_ON_DEVICE)
         suppress_tinyusb_warnings()
         add_doom_tiny(_usb render_newhope)
-        target_link_libraries(doom_tiny_usb PRIVATE tiny_settings pico_cd)
+        target_link_libraries(doom_tiny_usb PRIVATE pico_cd)
         target_compile_definitions(doom_tiny_usb PRIVATE
                 USB_SUPPORT=1
-                TINY_WAD_ADDR=0x10042000 # ugh tinyusb is >8K currently!!
+                TINY_WAD_ADDR=0x10200000
         )
         add_doom_tiny(_nost_usb render_newhope)
         target_link_libraries(doom_tiny_nost_usb PRIVATE pico_cd)
         target_compile_definitions(doom_tiny_nost_usb PRIVATE
                 USB_SUPPORT=1
-                TINY_WAD_ADDR=0x10048000
+                TINY_WAD_ADDR=0x10200000
                 )
     endif()
 endif()
