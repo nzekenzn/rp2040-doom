@@ -52,6 +52,9 @@
 
 static const patch_t *stbar;
 
+volatile uint8_t interp_in_use = 0;
+uint8_t *text_screen_data = NULL;
+
 static boolean initialized = false;
 boolean screenvisible = true;
 boolean screensaver_mode = false;
