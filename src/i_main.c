@@ -53,7 +53,12 @@ void D_DoomMain (void);
 
 #if PICO_ON_DEVICE
 #include "pico/binary_info.h"
+#if LIB_PICO_AUDIO_I2S
+#include "pico/audio_i2s.h"
+#endif
+#if defined(PICO_AUDIO_I2S_DATA_PIN) && defined(PICO_AUDIO_I2S_CLOCK_PIN_BASE)
 bi_decl(bi_3pins_with_names(PICO_AUDIO_I2S_DATA_PIN, "I2S DIN", PICO_AUDIO_I2S_CLOCK_PIN_BASE, "I2S BCK", PICO_AUDIO_I2S_CLOCK_PIN_BASE+1, "I2S LRCK"));
+#endif
 #endif
 
 int main(int argc, char **argv)
@@ -120,4 +125,3 @@ int main(int argc, char **argv)
 
     return 0;
 }
-
