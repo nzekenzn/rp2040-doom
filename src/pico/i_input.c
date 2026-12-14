@@ -31,6 +31,7 @@
 #include "i_video.h"
 #include "m_argv.h"
 #include "m_config.h"
+#include "hardware/gpio.h"
 #include "hardware/uart.h"
 #include <stdlib.h>
 #if USB_SUPPORT
@@ -39,6 +40,66 @@
 #include "hardware/irq.h"
 bi_decl(bi_program_feature("USB keyboard support"));
 #endif
+
+extern boolean menuactive;
+
+typedef struct {
+    uint gpio;
+    int game_key;
+    int menu_key;
+    bool pressed;
+} gpio_btn_t;
+
+static gpio_btn_t gpio_buttons[] = {
+    { 2, KEY_FIRE,       KEY_ENTER,  false }, // A BUTTON
+    { 3, KEY_USE,        KEY_ENTER,  false }, // B BUTTON
+    { 4, KEY_TAB,        KEY_TAB,    false }, // MAP BUTTON
+    { 5, KEY_DOWNARROW,  KEY_DOWNARROW, false }, // BACKWARD BUTTON
+    { 6, KEY_RIGHTARROW, KEY_RIGHTARROW, false }, // RIGHT BUTTON
+    { 7, KEY_ESCAPE,     KEY_ESCAPE, false }, // MENU BUTTON
+    { 8, KEY_LEFTARROW,  KEY_LEFTARROW,  false }, // LEFT BUTTON
+    { 9, KEY_UPARROW,    KEY_UPARROW,    false }, // FORWARD BUTTON
+};
+
+static bool gpio_buttons_inited = false;
+
+static void init_gpio_buttons(void)
+{
+    if (gpio_buttons_inited) return;
+    for (size_t i = 0; i < count_of(gpio_buttons); i++) {
+        gpio_init(gpio_buttons[i].gpio);
+        gpio_set_dir(gpio_buttons[i].gpio, GPIO_IN);
+        gpio_pull_up(gpio_buttons[i].gpio);
+        gpio_buttons[i].pressed = false;
+    }
+    gpio_buttons_inited = true;
+}
+
+static void post_doom_key(int key, boolean down)
+{
+    if (key == 0) return;
+    event_t ev;
+    ev.type = down ? ev_keydown : ev_keyup;
+    ev.data1 = key;
+    ev.data2 = down ? key : 0;
+    ev.data3 = down ? key : 0;
+    D_PostEvent(&ev);
+}
+
+static void poll_gpio_buttons(void)
+{
+    if (!gpio_buttons_inited) {
+        init_gpio_buttons();
+    }
+    for (size_t i = 0; i < count_of(gpio_buttons); i++) {
+        bool now_pressed = !gpio_get(gpio_buttons[i].gpio);
+        if (now_pressed != gpio_buttons[i].pressed) {
+            gpio_buttons[i].pressed = now_pressed;
+            int key = menuactive ? gpio_buttons[i].menu_key : gpio_buttons[i].game_key;
+            post_doom_key(key, now_pressed ? true : false);
+        }
+    }
+}
 
 static const int scancode_translate_table[] = SCANCODE_TO_KEYS_ARRAY;
 
@@ -174,14 +235,6 @@ static int GetLocalizedKey(int scancode)
     else
     {
         assert(false); return 0;
-//        int result = sym->sym;
-//
-//        if (result < 0 || result >= 128)
-//        {
-//            result = 0;
-//        }
-//
-//        return sym_<result;
     }
 }
 
@@ -214,60 +267,7 @@ int GetTypedChar(int scancode, boolean shiftdown)
     }
     else
     {
-#if 0
-        SDL_Event next_event;
-
-        // Special cases, where we always return a fixed value.
-        switch (sym->sym)
-        {
-            case SDLK_BACKSPACE: return KEY_BACKSPACE;
-            case SDLK_RETURN:    return KEY_ENTER;
-            default:
-                break;
-        }
-
-        // The following is a gross hack, but I don't see an easier way
-        // of doing this within the SDL2 API (in SDL1 it was easier).
-        // We want to get the fully transformed input character associated
-        // with this keypress - correct keyboard layout, appropriately
-        // transformed by any modifier keys, etc. So peek ahead in the SDL
-        // event queue and see if the key press is immediately followed by
-        // an SDL_TEXTINPUT event. If it is, it's reasonable to assume the
-        // key press and the text input are connected. Technically the SDL
-        // API does not guarantee anything of the sort, but in practice this
-        // is what happens and I've verified it through manual inspect of
-        // the SDL source code.
-        //
-        // In an ideal world we'd split out ev_keydown into a separate
-        // ev_textinput event, as SDL2 has done. But this doesn't work
-        // (I experimented with the idea), because lots of Doom's code is
-        // based around different responders "eating" events to stop them
-        // being passed on to another responder. If code is listening for
-        // a text input, it cannot block the corresponding keydown events
-        // which can affect other responders.
-        //
-        // So we're stuck with this as a rather fragile alternative.
-
-        if (SDL_PeepEvents(&next_event, 1, SDL_PEEKEVENT,
-                           SDL_FIRSTEVENT, SDL_LASTEVENT) == 1
-            && next_event.type == SDL_TEXTINPUT)
-        {
-            // If an SDL_TEXTINPUT event is found, we always assume it
-            // matches the key press. The input text must be a single
-            // ASCII character - if it isn't, it's possible the input
-            // char is a Unicode value instead; better to send a null
-            // character than the unshifted key.
-            if (strlen(next_event.text.text) == 1
-                && (next_event.text.text[0] & 0x80) == 0)
-            {
-                return next_event.text.text[0];
-            }
-        }
-#else
         assert(false);
-#endif
-
-        // Failed to find anything :/
         return 0;
     }
 }
@@ -279,7 +279,6 @@ void I_StartTextInput(int x1, int y1, int x2, int y2)
     if (!vanilla_keyboard_mapping)
     {
 #if !USE_VANILLA_KEYBOARD_MAPPING_ONLY
-        // SDL2-TODO: SDL_SetTextInputRect(...);
         SDL_StartTextInput();
 #endif
     }
@@ -307,10 +306,6 @@ static void UpdateMouseButtonState(unsigned int button, boolean on)
         return;
     }
 
-    // Note: button "0" is left, button "1" is right,
-    // button "2" is middle for Doom.  This is different
-    // to how SDL sees things.
-
     switch (button)
     {
         case SDL_BUTTON_LEFT:
@@ -326,12 +321,9 @@ static void UpdateMouseButtonState(unsigned int button, boolean on)
             break;
 
         default:
-            // SDL buttons are indexed from 1.
             --button;
             break;
     }
-
-    // Turn bit representing this button on or off.
 
     if (on)
     {
@@ -342,8 +334,6 @@ static void UpdateMouseButtonState(unsigned int button, boolean on)
         mouse_button_state &= ~(1 << button);
     }
 
-    // Post an event with the new button state.
-
     event.type = ev_mouse;
     event.data1 = mouse_button_state;
     event.data2 = event.data3 = 0;
@@ -352,29 +342,24 @@ static void UpdateMouseButtonState(unsigned int button, boolean on)
 
 static void MapMouseWheelToButtons(SDL_MouseWheelEvent *wheel)
 {
-    // SDL2 distinguishes button events from mouse wheel events.
-    // We want to treat the mouse wheel as two buttons, as per
-    // SDL1
     static event_t up, down;
     int button;
 
     if (wheel->y <= 0)
-    {   // scroll down
+    {
         button = 4;
     }
     else
-    {   // scroll up
+    {
         button = 3;
     }
 
-    // post a button down event
     mouse_button_state |= (1 << button);
     down.type = ev_mouse;
     down.data1 = mouse_button_state;
     down.data2 = down.data3 = 0;
     D_PostEvent(&down);
 
-    // post a button up event
     mouse_button_state &= ~(1 << button);
     up.type = ev_mouse;
     up.data1 = mouse_button_state;
@@ -418,11 +403,6 @@ static int AccelerateMouse(int val)
     }
 }
 
-//
-// Read the change in mouse state to generate mouse motion events
-//
-// This is to combine all mouse movement for a tic into one mouse
-// motion event.
 void I_ReadMouse(void)
 {
     int x, y;
@@ -445,8 +425,6 @@ void I_ReadMouse(void)
             ev.data3 = 0;
         }
 
-        // XXX: undefined behaviour since event is scoped to
-        // this function
         D_PostEvent(&ev);
     }
 }
@@ -492,11 +470,6 @@ static void pico_key_up(int scancode, int keysym, int modifiers) {
     event_t event;
     event.type = ev_keyup;
     event.data1 = TranslateKey(scancode);
-    // data2/data3 are initialized to zero for ev_keyup.
-    // For ev_keydown it's the shifted Unicode character
-    // that was typed, but if something wants to detect
-    // key releases it should do so based on data1
-    // (key ID), not the printable char.
     event.data2 = 0;
     event.data3 = 0;
     if (event.data1 != 0)
@@ -512,6 +485,7 @@ static void pico_quit(void) {
 #endif
 
 void I_InputInit(void) {
+    init_gpio_buttons();
 #if PICO_NO_HARDWARE
     platform_key_down = pico_key_down;
     platform_key_up = pico_key_up;
@@ -526,10 +500,12 @@ void I_GetEvent() {
 #if USB_SUPPORT
     tuh_task();
 #endif
+    poll_gpio_buttons();
     return I_GetEventTimeout(50);
 }
 
 void I_GetEventTimeout(int key_timeout) {
+    poll_gpio_buttons();
 #if PICO_ON_DEVICE && !NO_USE_UART
     if (uart_is_readable(uart_default)) {
         char c = uart_getc(uart_default);
@@ -581,7 +557,6 @@ void I_GetEventTimeout(int key_timeout) {
 #define MAX_REPORT  4
 #define debug_printf(fmt,...) ((void)0)
 
-// Each HID instance can has multiple reports
 static struct
 {
     uint8_t report_count;
@@ -592,45 +567,32 @@ static void process_kbd_report(hid_keyboard_report_t const *report);
 static void process_mouse_report(hid_mouse_report_t const * report);
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len);
 
-// Invoked when device with hid interface is mounted
-// Report descriptor is also available for use. tuh_hid_parse_report_descriptor()
-// can be used to parse common/simple enough descriptor.
-// Note: if report descriptor length > CFG_TUH_ENUMERATION_BUFSIZE, it will be skipped
-// therefore report_desc = NULL, desc_len = 0
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_report, uint16_t desc_len)
 {
     debug_printf("HID device address = %d, instance = %d is mounted\r\n", dev_addr, instance);
 
-    // Interface protocol (hid_interface_protocol_enum_t)
     const char* protocol_str[] = { "None", "Keyboard", "Mouse" };
     uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
     debug_printf("HID Interface Protocol = %s\r\n", protocol_str[itf_protocol]);
-//    printf("%d USB: device %d connected, protocol %s\n", time_us_32() - t0 , dev_addr, protocol_str[itf_protocol]);
 
-    // By default host stack will use activate boot protocol on supported interface.
-    // Therefore for this simple example, we only need to parse generic report descriptor (with built-in parser)
     if ( itf_protocol == HID_ITF_PROTOCOL_NONE )
     {
         hid_info[instance].report_count = tuh_hid_parse_report_descriptor(hid_info[instance].report_info, MAX_REPORT, desc_report, desc_len);
         debug_printf("HID has %u reports \r\n", hid_info[instance].report_count);
     }
 
-    // request to receive report
-    // tuh_hid_report_received_cb() will be invoked when report is available
     if ( !tuh_hid_receive_report(dev_addr, instance) )
     {
         debug_printf("Error: cannot request to receive report\r\n");
     }
 }
 
-// Invoked when device with hid interface is un-mounted
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
     debug_printf("HID device address = %d, instance = %d is unmounted\r\n", dev_addr, instance);
     printf("USB: device %d disconnected\n", dev_addr);
 }
 
-// Invoked when received report from device via interrupt endpoint
 void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len)
 {
     uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
@@ -650,23 +612,16 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
 #endif
 
         default:
-            // Generic report requires matching ReportID and contents with previous parsed report info
             process_generic_report(dev_addr, instance, report, len);
             break;
     }
 
-    // continue to request to receive report
     if ( !tuh_hid_receive_report(dev_addr, instance) )
     {
         debug_printf("Error: cannot request to receive report\r\n");
     }
 }
 
-//--------------------------------------------------------------------+
-// Keyboard
-//--------------------------------------------------------------------+
-
-// look up new key in previous keys
 static inline bool find_key_in_report(hid_keyboard_report_t const *report, uint8_t keycode)
 {
     for(uint8_t i=0; i<6; i++)
@@ -688,26 +643,21 @@ static void check_mod(int mod, int prev_mod, int mask, int scancode) {
 
 static void process_kbd_report(hid_keyboard_report_t const *report)
 {
-    static hid_keyboard_report_t prev_report = { 0, 0, {0} }; // previous report to check key released
+    static hid_keyboard_report_t prev_report = { 0, 0, {0} };
 
-    //------------- example code ignore control (non-printable) key affects -------------//
     for(uint8_t i=0; i<6; i++)
     {
         if ( report->keycode[i] )
         {
             if ( find_key_in_report(&prev_report, report->keycode[i]) )
             {
-                // exist in previous report means the current key is holding
             }else
             {
-                // not existed in previous report means the current key is pressed
                 bool const is_shift = report->modifier & (KEYBOARD_MODIFIER_LEFTSHIFT | KEYBOARD_MODIFIER_RIGHTSHIFT);
                 pico_key_down(report->keycode[i], 0, is_shift ? WITH_SHIFT : 0);
             }
         }
-        // Check for key depresses (i.e. was present in prev report but not here)
         if (prev_report.keycode[i]) {
-            // If not present in the current report then depressed
             if (!find_key_in_report(report, prev_report.keycode[i]))
             {
                 bool const is_shift = report->modifier & (KEYBOARD_MODIFIER_LEFTSHIFT | KEYBOARD_MODIFIER_RIGHTSHIFT);
@@ -715,7 +665,6 @@ static void process_kbd_report(hid_keyboard_report_t const *report)
             }
         }
     }
-    // synthesize events for modifier keys
     static const uint8_t mods[] = {
             KEYBOARD_MODIFIER_LEFTCTRL, SDL_SCANCODE_LCTRL,
             KEYBOARD_MODIFIER_RIGHTCTRL, SDL_SCANCODE_RCTRL,
@@ -730,10 +679,6 @@ static void process_kbd_report(hid_keyboard_report_t const *report)
     prev_report = *report;
 }
 
-//--------------------------------------------------------------------+
-// Mouse
-//--------------------------------------------------------------------+
-
 #if !NO_USE_MOUSE
 static void process_mouse_report(hid_mouse_report_t const * report)
 {
@@ -747,14 +692,9 @@ static void process_mouse_report(hid_mouse_report_t const * report)
                      report->buttons & MOUSE_BUTTON_MIDDLE ? 'M' : '-',
                      report->buttons & MOUSE_BUTTON_RIGHT  ? 'R' : '-');
     }
-
-//    cursor_movement(report->x, report->y, report->wheel);
 }
 #endif
 
-//--------------------------------------------------------------------+
-// Generic Report
-//--------------------------------------------------------------------+
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len)
 {
     (void) dev_addr;
@@ -765,14 +705,11 @@ static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t c
 
     if ( rpt_count == 1 && rpt_info_arr[0].report_id == 0)
     {
-        // Simple report without report ID as 1st byte
         rpt_info = &rpt_info_arr[0];
     }else
     {
-        // Composite report, 1st byte is report ID, data starts from 2nd byte
         uint8_t const rpt_id = report[0];
 
-        // Find report id in the arrray
         for(uint8_t i=0; i<rpt_count; i++)
         {
             if (rpt_id == rpt_info_arr[i].report_id )
@@ -792,27 +729,18 @@ static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t c
         return;
     }
 
-    // For complete list of Usage Page & Usage checkout src/class/hid/hid.h. For examples:
-    // - Keyboard                     : Desktop, Keyboard
-    // - Mouse                        : Desktop, Mouse
-    // - Gamepad                      : Desktop, Gamepad
-    // - Consumer Control (Media Key) : Consumer, Consumer Control
-    // - System Control (Power key)   : Desktop, System Control
-    // - Generic (vendor)             : 0xFFxx, xx
     if ( rpt_info->usage_page == HID_USAGE_PAGE_DESKTOP )
     {
         switch (rpt_info->usage)
         {
             case HID_USAGE_DESKTOP_KEYBOARD:
                 TU_LOG1("HID receive keyboard report\r\n");
-                // Assume keyboard follow boot report layout
                 process_kbd_report( (hid_keyboard_report_t const*) report );
                 break;
 
 #if !NO_USE_MOUSE
                 case HID_USAGE_DESKTOP_MOUSE:
         TU_LOG1("HID receive mouse report\r\n");
-        // Assume mouse follow boot report layout
         process_mouse_report( (hid_mouse_report_t const*) report );
       break;
 #endif
