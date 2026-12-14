@@ -51,14 +51,14 @@ typedef struct {
 } gpio_btn_t;
 
 static gpio_btn_t gpio_buttons[] = {
-    { 2, KEY_FIRE,       KEY_ENTER,  false }, // A BUTTON
-    { 3, KEY_USE,        KEY_ENTER,  false }, // B BUTTON
-    { 4, KEY_TAB,        KEY_TAB,    false }, // MAP BUTTON
-    { 5, KEY_DOWNARROW,  KEY_DOWNARROW, false }, // BACKWARD BUTTON
-    { 6, KEY_RIGHTARROW, KEY_RIGHTARROW, false }, // RIGHT BUTTON
-    { 7, KEY_ESCAPE,     KEY_ESCAPE, false }, // MENU BUTTON
-    { 8, KEY_LEFTARROW,  KEY_LEFTARROW,  false }, // LEFT BUTTON
-    { 9, KEY_UPARROW,    KEY_UPARROW,    false }, // FORWARD BUTTON
+    { 2, KEY_RCTRL,      KEY_ENTER,        false }, // A BUTTON (Fire / Enter)
+    { 3, ' ',            KEY_ENTER,        false }, // B BUTTON (Use / Enter)
+    { 4, KEY_TAB,        KEY_TAB,          false }, // MAP BUTTON
+    { 5, KEY_DOWNARROW,  KEY_DOWNARROW,    false }, // BACKWARD BUTTON
+    { 6, KEY_RIGHTARROW, KEY_RIGHTARROW,   false }, // RIGHT BUTTON
+    { 7, KEY_ESCAPE,     KEY_ESCAPE,       false }, // MENU BUTTON
+    { 8, KEY_LEFTARROW,  KEY_LEFTARROW,    false }, // LEFT BUTTON
+    { 9, KEY_UPARROW,    KEY_UPARROW,      false }, // FORWARD BUTTON
 };
 
 static bool gpio_buttons_inited = false;
