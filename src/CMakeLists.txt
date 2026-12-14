@@ -427,6 +427,7 @@ target_compile_definitions(small_doom_common INTERFACE
         USE_RAW_MAPNODE=1
         USE_RAW_MAPVERTEX=1
         USE_RAW_MAPSEG=1
+        USE_RAW_MAPINEDEF=1
         USE_RAW_MAPLINEDEF=1
         # USE_RAW_MAPSUBSECTOR=1 # obsolete... now WHD
         # USE_RAW_MAPSIDEDEF=1 obsolete
@@ -566,7 +567,7 @@ function(add_doom_tiny SUFFIX RENDER_LIB)
         PICO_DEBUG_MALLOC=1
         EMU8950_NO_RATECONV=1
 
-        PICO_CORE1_STACK_SIZE=0x4f8
+        PICO_CORE1_STACK_SIZE=0x400
 
         NO_IERROR=1
     )
@@ -661,5 +662,3 @@ if (PICO_SDK)
                 )
     endif()
 endif()
-
-
