@@ -6,7 +6,7 @@
 #include "hardware/gpio.h"
 
 #define ST7789_SPI_INST spi0
-#define ST7789_BAUDRATE  (62500000u)
+#define ST7789_BAUDRATE  (24000000u)
 
 #define CMD_SWRESET 0x01
 #define CMD_SLPOUT  0x11
@@ -83,7 +83,7 @@ static void set_addr_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
 static void hardware_reset(void)
 {
     gpio_put(ST7789_PIN_RST, 0);
-    sleep_ms(20);
+    sleep_ms(30);
     gpio_put(ST7789_PIN_RST, 1);
     sleep_ms(120);
 }
@@ -91,7 +91,7 @@ static void hardware_reset(void)
 void st7789_init(void)
 {
     spi_init(ST7789_SPI_INST, ST7789_BAUDRATE);
-    spi_set_format(ST7789_SPI_INST, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+    spi_set_format(ST7789_SPI_INST, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
 
     gpio_set_function(ST7789_PIN_SCK, GPIO_FUNC_SPI);
     gpio_set_function(ST7789_PIN_MOSI, GPIO_FUNC_SPI);
@@ -128,7 +128,7 @@ void st7789_init(void)
     write_cmd(CMD_NORON);
     sleep_ms(10);
     write_cmd(CMD_DISPON);
-    sleep_ms(20);
+    sleep_ms(30);
 }
 
 void st7789_fill(uint16_t color_be)
@@ -182,8 +182,8 @@ void st7789_show_loading(void)
     const int start_x = (ST7789_WIDTH - total_w) / 2;
     const int start_y = (ST7789_HEIGHT - total_h) / 2;
 
-    uint16_t bg_be = rgb565_be(0x00, 0x00, 0x00);
-    uint16_t fg_be = rgb565_be(0xFF, 0x20, 0x20);
+    uint16_t bg_be = rgb565_be(0x00, 0x00, 0x80);
+    uint16_t fg_be = rgb565_be(0xFF, 0xFF, 0xFF);
 
     st7789_fill(bg_be);
 
@@ -216,6 +216,8 @@ void st7789_show_loading(void)
             cs_high();
         }
     }
+
+    sleep_ms(300);
 }
 
 void st7789_draw_rgb565_region(int x, int y, int w, int h, const uint16_t *pixels_be)
