@@ -32,6 +32,7 @@
 #if PICO_ON_DEVICE
 #include "hardware/clocks.h"
 #include "hardware/vreg.h"
+#include "st7789.h"
 #endif
 #endif
 #if USE_PICO_NET
@@ -95,6 +96,10 @@ int main(int argc, char **argv)
 #endif
 #if LIB_PICO_STDIO
     stdio_init_all();
+#endif
+#if PICO_ON_DEVICE
+    st7789_init();
+    st7789_show_loading();
 #endif
 #if PICO_BUILD
     I_Init();
