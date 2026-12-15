@@ -1004,4 +1004,607 @@ static void InitGameVersion(void)
 #endif
 
     if (gameversion < exe_final && gamemode == commercial
-     && (gamemission == pack_tnt ||
+     && (gamemission == pack_tnt || gamemission == pack_plut))
+    {
+        gamemission = doom2;
+    }
+}
+
+void PrintGameVersion(void)
+{
+    int i;
+
+    for (i=0; gameversions[i].description != NULL; ++i)
+    {
+        if (gameversions[i].version == gameversion)
+        {
+            printf("Emulating the behavior of the "
+                   "'%s' executable.\n", gameversions[i].description);
+            break;
+        }
+    }
+}
+
+#if !NO_USE_ENDDOOM
+void D_Endoom(void)
+{
+    should_be_const byte *endoom;
+
+#if !DOOM_TINY
+    if (!show_endoom || !main_loop_started
+     || screensaver_mode || M_CheckParm("-testcontrols") > 0)
+    {
+        return;
+    }
+#endif
+
+    endoom = W_CacheLumpName(DEH_String("ENDOOM"), PU_STATIC);
+
+    I_Endoom(endoom);
+}
+#endif
+#if !NO_USE_DEH
+static void LoadIwadDeh(void)
+{
+    if (gamevariant == freedoom || gamevariant == freedm)
+    {
+        DEH_LoadLumpByName("DEHACKED", false, true);
+    }
+
+    if (gameversion == exe_hacx)
+    {
+        if (!DEH_LoadLumpByName("DEHACKED", true, false))
+        {
+            I_Error("DEHACKED lump not found.  Please check that this is the "
+                    "Hacx v1.2 IWAD.");
+        }
+    }
+
+    if (gameversion == exe_chex)
+    {
+        char *chex_deh = NULL;
+        char *dirname;
+
+        dirname = M_DirName(iwadfile);
+        chex_deh = M_StringJoin(dirname, DIR_SEPARATOR_S, "chex.deh", NULL);
+        free(dirname);
+
+        if (!M_FileExists(chex_deh))
+        {
+            free(chex_deh);
+            chex_deh = D_FindWADByName("chex.deh");
+        }
+
+        if (chex_deh == NULL)
+        {
+            I_Error("Unable to find Chex Quest dehacked file (chex.deh).\n"
+                    "The dehacked file is required in order to emulate\n"
+                    "chex.exe correctly.  It can be found in your nearest\n"
+                    "/idgames repository mirror at:\n\n"
+                    "   utils/exe_edit/patches/chexdeh.zip");
+        }
+
+        if (!DEH_LoadFile(chex_deh))
+        {
+            I_Error("Failed to load chex.deh needed for emulating chex.exe.");
+        }
+    }
+}
+#endif
+
+#if !NO_DEMO_RECORDING || !PICO_NO_TIMING_DEMO
+static void G_CheckDemoStatusAtExit (void)
+{
+    G_CheckDemoStatus();
+}
+#endif
+
+void D_DoomMain (void)
+{
+    int p;
+    char file[256];
+    char demolumpname[9];
+
+#if !NO_USE_ENDDOOM && !PICO_DOOM
+    I_AtExit(D_Endoom, false);
+#endif
+
+    I_PrintBanner(PACKAGE_STRING);
+
+    DEH_printf("Z_Init: Init zone memory allocation daemon. \n");
+    Z_Init ();
+
+#if !NO_USE_NET
+    if (M_CheckParm("-dedicated") > 0)
+    {
+        printf("Dedicated server mode.\n");
+        NET_DedicatedServer();
+    }
+
+    if (M_CheckParm("-search"))
+    {
+        NET_MasterQuery();
+        exit(0);
+    }
+
+    p = M_CheckParmWithArgs("-query", 1);
+
+    if (p)
+    {
+        NET_QueryAddress(myargv[p+1]);
+        exit(0);
+    }
+
+    if (M_CheckParm("-localsearch"))
+    {
+        NET_LANQuery();
+        exit(0);
+    }
+#endif
+
+#if !NO_USE_ARGS
+    nomonsters = M_CheckParm ("-nomonsters");
+    respawnparm = M_CheckParm ("-respawn");
+    fastparm = M_CheckParm ("-fast");
+    devparm = M_CheckParm ("-devparm");
+    I_DisplayFPSDots(devparm);
+
+    if (M_CheckParm ("-deathmatch"))
+	deathmatch = 1;
+
+    if (M_CheckParm ("-altdeath"))
+	deathmatch = 2;
+
+    if (devparm)
+	DEH_printf(D_DEVSTR);
+#endif
+
+#ifdef _WIN32
+    if (M_ParmExists("-cdrom"))
+    {
+        printf(D_CDROM);
+        M_SetConfigDir("c:\\doomdata\\");
+    }
+    else
+#endif
+    {
+        M_SetConfigDir(NULL);
+    }
+
+#if !NO_USE_ARGS
+    if ( (p=M_CheckParm ("-turbo")) )
+    {
+	int     scale = 200;
+	extern int forwardmove[2];
+	extern int sidemove[2];
+
+	if (p<myargc-1)
+	    scale = atoi (myargv[p+1]);
+	if (scale < 10)
+	    scale = 10;
+	if (scale > 400)
+	    scale = 400;
+        DEH_printf("turbo scale: %i%%\n", scale);
+	forwardmove[0] = forwardmove[0]*scale/100;
+	forwardmove[1] = forwardmove[1]*scale/100;
+	sidemove[0] = sidemove[0]*scale/100;
+	sidemove[1] = sidemove[1]*scale/100;
+    }
+#endif
+
+#if !DOOM_TINY
+    DEH_printf("V_Init: allocate screens.\n");
+#endif
+    V_Init ();
+
+    DEH_printf("M_LoadDefaults: Load system defaults.\n");
+    M_SetConfigFilenames("default.cfg", PROGRAM_PREFIX "doom.cfg");
+    D_BindVariables();
+    M_LoadDefaults();
+
+#if !NO_USE_SAVE_CONFIG
+    I_AtExit(M_SaveDefaults, false);
+#endif
+
+#if !NO_FILE_ACCESS && !DOOM_TINY
+    iwadfile = D_FindIWAD(IWAD_MASK_DOOM, &gamemission);
+
+    if (iwadfile == NULL)
+    {
+        I_Error("Game mode indeterminate.  No IWAD file was found.  Try\n"
+                "specifying one with the '-iwad' command line parameter.\n");
+    }
+#endif
+
+#if !DOOM_TINY
+    modifiedgame = false;
+#endif
+
+    DEH_printf("W_Init: Init WADfiles.\n");
+#if !NO_FILE_ACCESS && !DOOM_TINY
+    D_AddFile(iwadfile);
+#else
+    D_AddFile("");
+#endif
+    int numiwadlumps = numlumps;
+
+#if !DOOM_TINY
+    W_CheckCorrectIWAD(doom);
+#else
+    gamemission = IdentifyIWADByName(whdheader->name);
+#endif
+
+    D_IdentifyVersion();
+    InitGameVersion();
+
+#if !DEMO1_ONLY
+    if (W_CheckNumForName("FREEDOOM") >= 0)
+    {
+        if (W_CheckNumForName("FREEDM") >= 0)
+        {
+            gamevariant = freedm;
+        }
+        else
+        {
+            gamevariant = freedoom;
+        }
+    }
+    else if (W_CheckNumForName("DMENUPIC") >= 0)
+    {
+        gamevariant = bfgedition;
+    }
+#endif
+
+#if !NO_USE_DEH
+    if (!M_ParmExists("-nodeh"))
+    {
+        LoadIwadDeh();
+    }
+
+    if (gamevariant == bfgedition)
+    {
+        printf("BFG Edition: Using workarounds as needed.\n");
+        DEH_AddStringReplacement(HUSTR_31, "level 31: idkfa");
+        DEH_AddStringReplacement(HUSTR_32, "level 32: keen");
+        DEH_AddStringReplacement(PHUSTR_1, "level 33: betray");
+        DEH_AddStringReplacement("M_GDHIGH", "M_MSGON");
+        DEH_AddStringReplacement("M_GDLOW", "M_MSGOFF");
+        DEH_AddStringReplacement("M_SCRNSZ", "M_DISP");
+    }
+#endif
+
+#if !USE_SINGLE_IWAD
+    if (!M_ParmExists("-noautoload") && gamemode != shareware)
+    {
+        char *autoload_dir;
+        autoload_dir = M_GetAutoloadDir(D_SaveGameIWADName(gamemission));
+        DEH_AutoLoadPatches(autoload_dir);
+        W_AutoLoadWADs(autoload_dir);
+        free(autoload_dir);
+    }
+#endif
+
+#if !NO_USE_DEH
+    DEH_ParseCommandLine();
+#endif
+
+#if !DOOM_TINY
+    modifiedgame = W_ParseCommandLine();
+#endif
+
+#if !NO_USE_ARGS
+    p = M_CheckParmWithArgs ("-playdemo", 1);
+
+    if (!p)
+    {
+	p = M_CheckParmWithArgs("-timedemo", 1);
+    }
+
+    if (p)
+    {
+        char *uc_filename = strdup(myargv[p + 1]);
+        M_ForceUppercase(uc_filename);
+
+        if (M_StringEndsWith(uc_filename, ".LMP"))
+        {
+            M_StringCopy(file, myargv[p + 1], sizeof(file));
+        }
+        else
+        {
+            DEH_snprintf(file, sizeof(file), "%s.lmp", myargv[p+1]);
+        }
+
+        free(uc_filename);
+
+        if (D_AddFile(file))
+        {
+            M_StringCopy(demolumpname, lumpinfo[numlumps - 1]->name,
+                         sizeof(demolumpname));
+        }
+        else
+        {
+            M_StringCopy(demolumpname, myargv[p + 1], sizeof(demolumpname));
+        }
+
+        printf("Playing demo %s.\n", file);
+    }
+#endif
+
+#if !NO_DEMO_RECORDING || !PICO_NO_TIMING_DEMO
+    I_AtExit(G_CheckDemoStatusAtExit, true);
+#endif
+
+#if !USE_WHD
+    W_GenerateHashTable();
+#endif
+
+#if !NO_USE_DEH
+    if (M_ParmExists("-dehlump"))
+    {
+        int i, loaded = 0;
+
+        for (i = numiwadlumps; i < numlumps; ++i)
+        {
+            if (!strncmp(lumpinfo[i]->name, "DEHACKED", 8))
+            {
+                DEH_LoadLump(i, false, false);
+                loaded++;
+            }
+        }
+
+        printf("  loaded %i DEHACKED lumps from PWAD files.\n", loaded);
+    }
+#endif
+
+    D_SetGameDescription();
+
+#if !NO_USE_SAVE && !NO_FILE_ACCESS
+#if DOOM_TINY && !PICO_ON_DEVICE
+    savegamedir = "./";
+#else
+    savegamedir = M_GetSaveGameDir(D_SaveGameIWADName(gamemission));
+#endif
+#endif
+
+    if (modifiedgame && (gamevariant != freedoom))
+    {
+	char name[23][8]=
+	{
+	    "e2m1","e2m2","e2m3","e2m4","e2m5","e2m6","e2m7","e2m8","e2m9",
+	    "e3m1","e3m3","e3m3","e3m4","e3m5","e3m6","e3m7","e3m8","e3m9",
+	    "dphoof","bfgga0","heada1","cybra1","spida1d1"
+	};
+	int i;
+
+	if ( gamemode == shareware)
+	    I_Error(DEH_String("\nYou cannot -file with the shareware "
+			       "version. Register!"));
+
+	if (gamemode == registered)
+	    for (i = 0;i < 23; i++)
+		if (W_CheckNumForName(name[i])<0)
+		    I_Error(DEH_String("\nThis is not the registered version."));
+    }
+
+#if !USE_WHD
+    if (W_CheckNumForName("SS_START") >= 0
+     || W_CheckNumForName("FF_END") >= 0)
+    {
+        I_PrintDivider();
+        printf(" WARNING: The loaded WAD file contains modified sprites or\n"
+               " floor textures.  You may want to use the '-merge' command\n"
+               " line option instead of '-file'.\n");
+    }
+#endif
+
+    I_PrintStartupBanner(gamedescription);
+    PrintDehackedBanners();
+
+#if !DEMO1_ONLY
+    if (gamevariant == freedoom)
+    {
+        printf(" WARNING: You are playing using one of the Freedoom IWAD\n"
+               " files, which might not work in this port. See this page\n"
+               " for more information on how to play using Freedoom:\n"
+               "   https://www.chocolate-doom.org/wiki/index.php/Freedoom\n");
+        I_PrintDivider();
+    }
+#endif
+
+    DEH_printf("I_Init: Setting up machine state.\n");
+    I_CheckIsScreensaver();
+    I_InitTimer();
+#if !NO_USE_JOYSTICK
+    I_InitJoystick();
+#endif
+    I_InitSound(true);
+    I_InitMusic();
+
+#if !NO_USE_NET
+    printf ("NET_Init: Init network subsystem.\n");
+    NET_Init ();
+    D_ConnectNetGame();
+#endif
+
+    startskill = sk_medium;
+    startepisode = 1;
+    startmap = 1;
+    autostart = true;
+
+#if !NO_USE_ARGS
+    p = M_CheckParmWithArgs("-skill", 1);
+
+    if (p)
+    {
+	startskill = myargv[p+1][0]-'1';
+	autostart = true;
+    }
+
+    p = M_CheckParmWithArgs("-episode", 1);
+
+    if (p)
+    {
+	startepisode = myargv[p+1][0]-'0';
+	startmap = 1;
+	autostart = true;
+    }
+#endif
+
+    timelimit = 0;
+
+#if !NO_USE_ARGS
+    p = M_CheckParmWithArgs("-timer", 1);
+
+    if (p)
+    {
+	timelimit = atoi(myargv[p+1]);
+    }
+#endif
+
+    p = M_CheckParm ("-avg");
+
+    if (p)
+    {
+	timelimit = 20;
+    }
+
+#if !NO_USE_ARGS
+    p = M_CheckParmWithArgs("-warp", 1);
+
+    if (p)
+    {
+        if (gamemode == commercial)
+            startmap = atoi (myargv[p+1]);
+        else
+        {
+            startepisode = myargv[p+1][0]-'0';
+
+            if (p + 2 < myargc)
+            {
+                startmap = myargv[p+2][0]-'0';
+            }
+            else
+            {
+                startmap = 1;
+            }
+        }
+        autostart = true;
+    }
+
+    p = M_CheckParm("-testcontrols");
+
+    if (p > 0)
+    {
+        startepisode = 1;
+        startmap = 1;
+        autostart = true;
+        testcontrols = true;
+    }
+
+#if !NO_USE_LOAD
+    p = M_CheckParmWithArgs("-loadgame", 1);
+
+    if (p)
+    {
+        startloadgame = atoi(myargv[p+1]);
+    }
+    else
+#endif
+    {
+#if !DOOM_TINY
+        startloadgame = -1;
+#endif
+    }
+#endif
+
+    DEH_printf("M_Init: Init miscellaneous info.\n");
+    M_Init ();
+
+    DEH_printf("R_Init: Init DOOM refresh daemon - ");
+    R_Init ();
+
+    DEH_printf("\nP_Init: Init Playloop state.\n");
+    P_Init ();
+
+    DEH_printf("S_Init: Setting up sound.\n");
+    S_Init (sfxVolume * 8, musicVolume * 8);
+
+#if !USE_PICO_NET
+    DEH_printf("D_CheckNetGame: Checking network game status.\n");
+#endif
+    D_CheckNetGame ();
+
+    PrintGameVersion();
+
+    DEH_printf("HU_Init: Setting up heads up display.\n");
+    HU_Init ();
+
+    DEH_printf("ST_Init: Init status bar.\n");
+    ST_Init ();
+    printf("DBG: after ST_Init\n");
+    fflush(stdout);
+
+    if (gamemode == commercial && W_CheckNumForName("map01") < 0)
+        storedemo = true;
+
+    if (M_CheckParmWithArgs("-statdump", 1))
+    {
+        I_AtExit(StatDump, true);
+        DEH_printf("External statistics registered.\n");
+    }
+
+#if !NO_USE_ARGS
+#if !NO_DEMO_RECORDING
+    p = M_CheckParmWithArgs("-record", 1);
+
+    if (p)
+    {
+	G_RecordDemo (myargv[p+1]);
+	autostart = true;
+    }
+#endif
+    p = M_CheckParmWithArgs("-playdemo", 1);
+    if (p)
+    {
+	singledemo = true;
+	G_DeferedPlayDemo (demolumpname);
+	D_DoomLoop ();
+    }
+
+    p = M_CheckParmWithArgs("-timedemo", 1);
+    if (p)
+    {
+	G_TimeDemo (demolumpname);
+	D_DoomLoop ();
+    }
+#endif
+
+#if !DOOM_TINY
+    if (startloadgame >= 0)
+    {
+        M_StringCopy(file, P_SaveGameFile(startloadgame), sizeof(file));
+	G_LoadGame(file);
+    }
+#endif
+
+    if (gameaction != ga_loadgame )
+    {
+	if (autostart || netgame) {
+	    printf("DBG: before G_InitNew\n");
+	    fflush(stdout);
+	    G_InitNew (startskill, startepisode, startmap);
+	    printf("DBG: after G_InitNew\n");
+	    fflush(stdout);
+	} else {
+	    printf("DBG: before D_StartTitle\n");
+	    fflush(stdout);
+	    D_StartTitle ();
+	    printf("DBG: after D_StartTitle\n");
+	    fflush(stdout);
+	}
+    }
+
+    printf("DBG: before D_DoomLoop\n");
+    fflush(stdout);
+    D_DoomLoop ();
+}
