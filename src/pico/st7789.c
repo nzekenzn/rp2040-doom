@@ -12,6 +12,7 @@
 #define CMD_SLPOUT  0x11
 #define CMD_NORON   0x13
 #define CMD_INVON   0x21
+#define CMD_INVOFF  0x20
 #define CMD_DISPON  0x29
 #define CMD_CASET   0x2A
 #define CMD_RASET   0x2B
@@ -21,8 +22,7 @@
 
 static inline uint16_t rgb565_be(uint8_t r, uint8_t g, uint8_t b)
 {
-    uint16_t v = (uint16_t)(((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3));
-    return (uint16_t)((v >> 8) | (v << 8));
+    return (uint16_t)(((r & 0xF8u) << 8) | ((g & 0xFCu) << 3) | (b >> 3));
 }
 
 static inline void cs_low(void)
@@ -120,11 +120,11 @@ void st7789_init(void)
     uint8_t colmod = 0x55; /* 16-bit/pixel RGB565 */
     write_cmd_data(CMD_COLMOD, &colmod, 1);
 
-    /* MV=1, MX=1 -> 320x240 landscape */
-    uint8_t madctl = 0x60;
+    /* 240x320 portrait default orientation */
+    uint8_t madctl = 0x00;
     write_cmd_data(CMD_MADCTL, &madctl, 1);
 
-    write_cmd(CMD_INVON);
+    write_cmd(CMD_INVOFF);
     write_cmd(CMD_NORON);
     sleep_ms(10);
     write_cmd(CMD_DISPON);
