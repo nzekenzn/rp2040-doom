@@ -209,27 +209,26 @@ static void render_st7789_frame(void)
 
     uint8_t idx = display_frame_index & 1u;
     const uint8_t *fb0 = frame_buffer[idx];
-    const uint8_t *fb1 = frame_buffer[idx ^ 1u];
 
-    for (int y = 0; y < ST7789_HEIGHT; y++) {
-        const uint8_t *src = NULL;
-        if (y < MAIN_VIEWHEIGHT) {
-            src = fb0 + y * SCREENWIDTH;
-        } else {
-            int src_y = y - 32;
-            if (src_y >= 0 && src_y < MAIN_VIEWHEIGHT) {
-                src = fb1 + src_y * SCREENWIDTH;
-            }
+    int max_y = MAIN_VIEWHEIGHT;
+    if (max_y > ST7789_HEIGHT) {
+        max_y = ST7789_HEIGHT;
+    }
+
+    int max_x = SCREENWIDTH;
+    if (max_x > ST7789_WIDTH) {
+        max_x = ST7789_WIDTH;
+    }
+
+    for (int y = 0; y < max_y; y++) {
+        const uint8_t *src = fb0 + y * SCREENWIDTH;
+        for (int x = 0; x < max_x; x++) {
+            line_be[x] = palette_be[src[x]];
         }
-        if (src) {
-            for (int x = 0; x < SCREENWIDTH && x < ST7789_WIDTH; x++) {
-                line_be[x] = palette_be[src[x]];
-            }
-            for (int x = SCREENWIDTH; x < ST7789_WIDTH; x++) {
-                line_be[x] = 0;
-            }
-            st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
+        for (int x = max_x; x < ST7789_WIDTH; x++) {
+            line_be[x] = 0;
         }
+        st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
     }
 }
 
