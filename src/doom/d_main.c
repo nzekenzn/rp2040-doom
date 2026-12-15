@@ -1886,7 +1886,7 @@ void D_DoomMain (void)
     startskill = sk_medium;
     startepisode = 1;
     startmap = 1;
-    autostart = false;
+    autostart = true;
 
     //!
     // @category game
@@ -2125,4 +2125,3 @@ void D_DoomMain (void)
 
     D_DoomLoop ();  // never returns
 }
-
