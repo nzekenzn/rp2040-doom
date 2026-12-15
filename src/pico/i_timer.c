@@ -27,9 +27,9 @@
 // returns time in 1/35th second tics
 //
 
-int  I_GetTime (void)
+int I_GetTime(void)
 {
-    return TICRATE * (uint32_t)(time_us_64() / 1000);
+    return (int)((time_us_64() * (uint64_t)TICRATE) / 1000000ULL);
 }
 
 //
@@ -38,14 +38,14 @@ int  I_GetTime (void)
 
 int I_GetTimeMS(void)
 {
-    return (int)(time_us_64() / 1000);
+    return (int)(time_us_64() / 1000ULL);
 }
 
 // Sleep for a specified number of ms
 
 void I_Sleep(int ms)
 {
-    sleep_ms(ms);
+    sleep_ms((uint32_t)ms);
 }
 
 void I_WaitVBL(int count)
@@ -54,8 +54,6 @@ void I_WaitVBL(int count)
     I_Sleep((count * 1000) / 70);
 }
 
-
 void I_InitTimer(void)
 {
 }
-
