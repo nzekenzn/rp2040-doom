@@ -66,7 +66,7 @@ pixel_t *I_VideoBuffer;
 uint8_t __aligned(4) frame_buffer[2][SCREENWIDTH * MAIN_VIEWHEIGHT];
 static uint16_t palette_be[256];
 static uint16_t shared_pal_be[NUM_SHARED_PALETTES][16];
-static int8_t next_pal = -1;
+static int8_t next_pal = 0;
 
 static uint16_t line_be[ST7789_WIDTH];
 
@@ -109,27 +109,38 @@ void I_SetWindowTitle(const char *title)
 
 void I_SetPaletteNum(int doompalette)
 {
-    next_pal = doompalette;
+    next_pal = (int8_t)doompalette;
 }
 
 void I_FinishUpdate(void)
 {
+    if (sem_available(&render_frame_ready)) {
+        sem_acquire_blocking(&render_frame_ready);
+        display_video_type = next_video_type;
+        display_frame_index = next_frame_index;
+        display_overlay_index = next_overlay_index;
+#if !DEMO1_ONLY
+        video_scroll = next_video_scroll;
+#endif
+        sem_release(&display_frame_freed);
+    }
 }
 
 static void update_palette_if_needed(void)
 {
-    if (next_pal == -1) return;
+    if (next_pal < 0) return;
 
     static const uint8_t *playpal;
     static bool calculate_palettes;
     if (!playpal) {
         lumpindex_t l = W_GetNumForName("PLAYPAL");
         playpal = W_CacheLumpNum(l, PU_STATIC);
-        calculate_palettes = W_LumpLength(l) == 768;
+        calculate_palettes = (W_LumpLength(l) == 768);
     }
 
-    if (!calculate_palettes || !next_pal) {
-        const uint8_t *doompalette = playpal + next_pal * 768;
+    int pal_idx = next_pal;
+    if (!calculate_palettes || pal_idx == 0) {
+        const uint8_t *doompalette = playpal + pal_idx * 768;
         for (int i = 0; i < 256; i++) {
             int r = *doompalette++;
             int g = *doompalette++;
@@ -143,11 +154,11 @@ static void update_palette_if_needed(void)
         }
     } else {
         int mul, r0, g0, b0;
-        if (next_pal < 9) {
-            mul = next_pal * 65536 / 9;
+        if (pal_idx < 9) {
+            mul = pal_idx * 65536 / 9;
             r0 = 255; g0 = b0 = 0;
-        } else if (next_pal < 13) {
-            mul = (next_pal - 8) * 65536 / 8;
+        } else if (pal_idx < 13) {
+            mul = (pal_idx - 8) * 65536 / 8;
             r0 = 215; g0 = 186; b0 = 69;
         } else {
             mul = 65536 / 8;
@@ -172,10 +183,10 @@ static void update_palette_if_needed(void)
     if (stbar) {
         for (int i = 0; i < NUM_SHARED_PALETTES; i++) {
             patch_t *patch = resolve_vpatch_handle(vpatch_for_shared_palette[i]);
-            assert(vpatch_colorcount(patch) <= 16);
-            assert(vpatch_has_shared_palette(patch));
-            for (int j = 0; j < 16; j++) {
-                shared_pal_be[i][j] = palette_be[vpatch_palette(patch)[j]];
+            if (patch && vpatch_colorcount(patch) <= 16 && vpatch_has_shared_palette(patch)) {
+                for (int j = 0; j < 16; j++) {
+                    shared_pal_be[i][j] = palette_be[vpatch_palette(patch)[j]];
+                }
             }
         }
     }
@@ -196,20 +207,29 @@ static void render_st7789_frame(void)
 
     update_palette_if_needed();
 
+    uint8_t idx = display_frame_index & 1u;
+    const uint8_t *fb0 = frame_buffer[idx];
+    const uint8_t *fb1 = frame_buffer[idx ^ 1u];
+
     for (int y = 0; y < ST7789_HEIGHT; y++) {
-        memset(line_be, 0, sizeof(line_be));
-        if (y < MAIN_VIEWHEIGHT && display_video_type != VIDEO_TYPE_NONE) {
-            const uint8_t *src = frame_buffer[display_frame_index] + y * SCREENWIDTH;
-            for (int x = 0; x < SCREENWIDTH && x < ST7789_WIDTH; x++) {
-                line_be[x] = palette_be[src[x]];
-            }
-        } else if (y >= MAIN_VIEWHEIGHT && display_video_type != VIDEO_TYPE_NONE) {
-            const uint8_t *src = frame_buffer[display_frame_index ^ 1] + (y - 32) * SCREENWIDTH;
-            for (int x = 0; x < SCREENWIDTH && x < ST7789_WIDTH; x++) {
-                line_be[x] = palette_be[src[x]];
+        const uint8_t *src = NULL;
+        if (y < MAIN_VIEWHEIGHT) {
+            src = fb0 + y * SCREENWIDTH;
+        } else {
+            int src_y = y - 32;
+            if (src_y >= 0 && src_y < MAIN_VIEWHEIGHT) {
+                src = fb1 + src_y * SCREENWIDTH;
             }
         }
-        st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
+        if (src) {
+            for (int x = 0; x < SCREENWIDTH && x < ST7789_WIDTH; x++) {
+                line_be[x] = palette_be[src[x]];
+            }
+            for (int x = SCREENWIDTH; x < ST7789_WIDTH; x++) {
+                line_be[x] = 0;
+            }
+            st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
+        }
     }
 }
 
