@@ -114,16 +114,6 @@ void I_SetPaletteNum(int doompalette)
 
 void I_FinishUpdate(void)
 {
-    if (sem_available(&render_frame_ready)) {
-        sem_acquire_blocking(&render_frame_ready);
-        display_video_type = next_video_type;
-        display_frame_index = next_frame_index;
-        display_overlay_index = next_overlay_index;
-#if !DEMO1_ONLY
-        video_scroll = next_video_scroll;
-#endif
-        sem_release(&display_frame_freed);
-    }
 }
 
 static void update_palette_if_needed(void)
@@ -221,9 +211,9 @@ static void render_st7789_frame(void)
     }
 
     for (int y = 0; y < max_y; y++) {
-        const uint8_t *src = fb0 + y * SCREENWIDTH;
         for (int x = 0; x < max_x; x++) {
-            line_be[x] = palette_be[src[x]];
+            uint8_t px = fb0[x * MAIN_VIEWHEIGHT + y];
+            line_be[x] = palette_be[px];
         }
         for (int x = max_x; x < ST7789_WIDTH; x++) {
             line_be[x] = 0;
