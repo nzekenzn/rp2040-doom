@@ -388,6 +388,13 @@ boolean D_GrabMouseCallback(void)
 
 void D_RunFrame()
 {
+    static uint8_t rf_dbg = 0;
+    boolean rf_trace = (rf_dbg < 3);
+    if (rf_trace) {
+        printf("DBG: rf TryRunTics\n");
+        fflush(stdout);
+    }
+
 #if !DOOM_TINY
     int nowtime;
     int tics;
@@ -409,6 +416,7 @@ void D_RunFrame()
         I_UpdateNoBlit ();
         M_Drawer ();
         I_FinishUpdate ();
+        if (rf_trace) rf_dbg++;
         return;
     }
 #endif
@@ -417,10 +425,18 @@ void D_RunFrame()
 
     TryRunTics ();
 
+    if (rf_trace) {
+        printf("DBG: rf S_UpdateSounds\n");
+        fflush(stdout);
+    }
     S_UpdateSounds (players[consoleplayer].mo);
 
     if (screenvisible && !nodrawers)
     {
+        if (rf_trace) {
+            printf("DBG: rf D_Display\n");
+            fflush(stdout);
+        }
 #if !DOOM_TINY
         if ((wipe = D_Display ()))
         {
@@ -428,6 +444,10 @@ void D_RunFrame()
 
             wipestart = I_GetTime () - 1;
         } else {
+            if (rf_trace) {
+                printf("DBG: rf I_FinishUpdate\n");
+                fflush(stdout);
+            }
             I_FinishUpdate ();
         }
 #else
@@ -435,6 +455,11 @@ void D_RunFrame()
             D_Display();
         } while (wipestate);
 #endif
+    }
+    if (rf_trace) {
+        printf("DBG: rf done\n");
+        fflush(stdout);
+        rf_dbg++;
     }
 }
 
@@ -1579,7 +1604,7 @@ void D_DoomMain (void)
     }
 #endif
 
-#if !DOOM_TINY
+#if !DO_TINY
     if (startloadgame >= 0)
     {
         M_StringCopy(file, P_SaveGameFile(startloadgame), sizeof(file));
