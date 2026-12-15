@@ -145,8 +145,18 @@ void R_ExecuteSetViewSize (void);
 
 boolean D_Display (void)
 {
+    static uint8_t dd_dbg = 0;
+    boolean dd_trace = (dd_dbg < 3);
+    if (dd_trace) {
+        printf("DBG: dd start\n");
+        fflush(stdout);
+    }
 #if PICO_DOOM
     pd_begin_frame();
+    if (dd_trace) {
+        printf("DBG: dd after pd_begin_frame\n");
+        fflush(stdout);
+    }
 #endif
 
 #if !DOOM_TINY
@@ -228,6 +238,11 @@ boolean D_Display (void)
 #endif
 	    R_RenderPlayerView (&players[displayplayer]);
 
+    if (dd_trace) {
+        printf("DBG: dd after view\n");
+        fflush(stdout);
+    }
+
 #if !DOOM_TINY
     if (gamestate == GS_LEVEL && gametic)
 	HU_Drawer ();
@@ -294,11 +309,24 @@ boolean D_Display (void)
 #endif
 
 #if PICO_DOOM
+    if (dd_trace) {
+        printf("DBG: dd before pd_end_frame wipe=%d\n", (int)wipe);
+        fflush(stdout);
+    }
     pd_end_frame(wipe);
+    if (dd_trace) {
+        printf("DBG: dd after pd_end_frame\n");
+        fflush(stdout);
+    }
 #else
     M_Drawer ();
 #endif
     NetUpdate ();
+    if (dd_trace) {
+        printf("DBG: dd done\n");
+        fflush(stdout);
+        dd_dbg++;
+    }
 
     return wipe;
 }
