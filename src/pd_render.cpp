@@ -391,26 +391,17 @@ static void dump_column(int x, const char *prefix) {
 static void push_down_x_guts(int x, int16_t new_index) {
     int16_t *prev_existing_ptr = &column_heads[x];
     int16_t existing_index = *prev_existing_ptr;
-//    dump_column(x, "before");
-//    dump_column_list(x, "Want to insert", new_index);
-//    if (pd_frame == 176 && x == 174) {
-//        printf("FUZZ %d\n", column_is_fuzzy(render_cols[new_index]));
-//        printf("SPSP\n");
-//    }
     do {
         assert(existing_index == *prev_existing_ptr);
 
         pd_column &new_col = render_cols[new_index];
         assert(!column_is_nil(new_col));
 
-        // both lists (new, existing) are y sorted and non overlapping, so skip past anything existing
-        // that is above the new columns
         while (existing_index >= 0 && new_col.yl > render_cols[existing_index].yh) {
             prev_existing_ptr = &render_cols[existing_index].next;
             existing_index = *prev_existing_ptr;
         }
         if (existing_index < 0) {
-            // all new columns are below the existing ones; append rest as is
             assert(*prev_existing_ptr == -1);
             *prev_existing_ptr = new_index;
             break;
@@ -420,148 +411,100 @@ static void push_down_x_guts(int x, int16_t new_index) {
         assert(!column_is_nil(existing_col));
 
         if (new_col.yh < existing_col.yl) {
-            // new column is before the existing col, so just insert it
             *prev_existing_ptr = new_index;
             new_index = new_col.next;
             new_col.next = existing_index;
-            if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+            if (new_index < 0) break;
             prev_existing_ptr = &new_col.next;
             *prev_existing_ptr = existing_index;
-            // and move on to the next new column
             continue;
         }
-        // there is some overlap
         assert(existing_col.yl <= new_col.yh);
         if (new_col.scale < existing_col.scale) {
-            // new column is in front of existing column
             const auto &cf = new_col;
             auto &cb = existing_col;
 
             if (cf.yl <= cb.yl) {
                 if (cf.yh >= cb.yh) {
-                    // new column fully obscures existing column, so unlink existing column as well as freeing it
                     *prev_existing_ptr = existing_col.next;
                     free_pd_column(existing_index);
                     existing_index = *prev_existing_ptr;
                 } else {
-                    // new column obscures the top of existing column, so clip the existing
                     cb.yl = cf.yh + 1;
                     assert(cb.yl <= cb.yh);
-                    // and now we can insert the new column, and
-                    // move on to the next new column if any, since the one we
-                    // were dealing with cannot interact with any future existing columns
-                    // since we didn't go past the one we just clipped (and the existing
-                    // items don't overlap)
                     *prev_existing_ptr = new_index;
                     new_index = new_col.next;
                     new_col.next = existing_index;
-                    if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                    if (new_index < 0) break;
                     prev_existing_ptr = &new_col.next;
                     *prev_existing_ptr = existing_index;
                 }
             } else {
                 if (cf.yh >= cb.yh) {
-                    // new column obscures the bottom of existing column cb, so clip existing column
                     cb.yh = cf.yl - 1;
-                    // ... and keep going with the same new column with the next existing column
                     prev_existing_ptr = &existing_col.next;
                     existing_index = *prev_existing_ptr;
                 } else {
-                    // new column splits existing in two (it is in the middle). we can clip the top half of the existing column,
-                    // then insert the new column (which is also in the right place) and then add a new bottom part for the existing one
-
-                    // bottom part
                     int16_t extra_index = alloc_pd_column(x);
                     if (extra_index >= 0) {
                         render_cols[extra_index] = cb;
                         render_cols[extra_index].yl = cf.yh + 1;
 
-                        // top part is just clipped
                         cb.yh = cf.yl - 1;
-
-                        // so
-                        //   prev->existing->xxx with N1->N2
-                        // becomes
-                        //   prev->existing(clipped)->N1->e2->xxx with N2
-                        //
-                        // and we continue with e2 and N2
 
                         render_cols[extra_index].next = existing_col.next;
                         existing_col.next = new_index;
                         new_index = new_col.next;
                         new_col.next = extra_index;
 
-                        if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                        if (new_index < 0) break;
                         prev_existing_ptr = &new_col.next;
                         existing_index = extra_index;
                     } else {
-                        // no more room, so just clip the existing column to be just the top part
-
                         cb.yh = cf.yl - 1;
 
-                        // we can move onto tne next new item since it finished during the existing item and we're
-                        // moving onto the next item below
                         new_index = new_col.next;
                         new_col.next = extra_index;
 
-                        if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                        if (new_index < 0) break;
 
-                        // ... and keep going with the same new column with the next existing column
                         prev_existing_ptr = &existing_col.next;
                         existing_index = *prev_existing_ptr;
                     }
                 }
             }
         } else {
-            // new column is behind existing column
             const auto &cf = existing_col;
             auto &cb = new_col;
             if (cf.yl <= cb.yl) {
                 if (cf.yh >= cb.yh) {
-                    // new column fully obscured by existing column, so free and move on
                     int16_t to_free_index = new_index;
                     new_index = new_col.next;
                     free_pd_column(to_free_index);
-                    if (new_index < 0) break; // loop condition
+                    if (new_index < 0) break;
                 } else {
-                    // existing column obscures the top of new column, so clip our new column
                     cb.yl = cf.yh + 1;
                     assert(cb.yl <= cb.yh);
-                    // ... and keep going with the same new column with the next existing column
                     prev_existing_ptr = &existing_col.next;
                     existing_index = *prev_existing_ptr;
                 }
             } else {
                 if (cf.yh >= cb.yh) {
-                    // existing column obscures the bottom of new column, so clip
                     cb.yh = cf.yl - 1;
-                    // and then insert what is left (it is in the right place)
                     *prev_existing_ptr = new_index;
                     new_index = new_col.next;
                     new_col.next = existing_index;
-                    if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                    if (new_index < 0) break;
                     prev_existing_ptr = &new_col.next;
                     *prev_existing_ptr = existing_index;
                 } else {
-                    // existing column splits new column in two (it is in the middle)
-                    // we clip the new column for the top half (and insert it as it is in the right place),
-                    // and make a second new column for the bottom half.
-
-                    // bottom part
                     int16_t extra_index = alloc_pd_column(x);
                     if (extra_index >= 0) {
                         render_cols[extra_index] = cb;
                         render_cols[extra_index].yl = cf.yh + 1;
 
-                        // top part
                         cb.yh = cf.yl - 1;
 
-                        // so
-                        //   prev->existing->xxx with N1->N2
-                        // becomes
-                        //   prev->N1->existing->xxx with N1b->N2
-                        //
-                        // and we continue with xxx and N1b
                         *prev_existing_ptr = new_index;
                         render_cols[extra_index].next = new_col.next;
                         new_col.next = existing_index;
@@ -570,13 +513,11 @@ static void push_down_x_guts(int x, int16_t new_index) {
                         prev_existing_ptr = &existing_col.next;
                         existing_index = *prev_existing_ptr;
                     } else {
-                        // pretend existing column obscures the bottom of new column, so clip
                         cb.yh = cf.yl - 1;
-                        // and then insert what is left (it is in the right place)
                         *prev_existing_ptr = new_index;
                         new_index = new_col.next;
                         new_col.next = existing_index;
-                        if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                        if (new_index < 0) break;
                         prev_existing_ptr = &new_col.next;
                         *prev_existing_ptr = existing_index;
                     }
@@ -584,34 +525,18 @@ static void push_down_x_guts(int x, int16_t new_index) {
             }
         }
     } while (true);
-//    dump_column(x, "after");
 }
 
-// new_index can be a (non overlapping) linked list (in ascending y order)
-// for fuzzy columns we're just clipping the new columns against the existing stuff
 static void push_down_x_fuzzy(int x, int16_t new_index) {
     int16_t existing_index = column_heads[x];
-//    dump_column(x, "before");
-//    dump_column(x+SCREENWIDTH, "before fuzz");
-//    if (x == 478 - SCREENWIDTH && new_index == 246) {
-//        printf("VANAR\n");
-//    }
-//    dump_column_list(x+SCREENWIDTH, "Want to insert", new_index);
-    //    if (pd_frame == 176 && x == 174) {
-    //        printf("FUZZ %d\n", column_is_fuzzy(render_cols[new_index]));
-    //        printf("SPSP\n");
-    //    }
     do {
         pd_column &new_col = render_cols[new_index];
         assert(!column_is_nil(new_col));
 
-        // both lists (new, existing) are y sorted and non overlapping, so skip past anything existing
-        // that is above the new columns
         while (existing_index >= 0 && new_col.yl > render_cols[existing_index].yh) {
             existing_index = render_cols[existing_index].next;
         }
         if (existing_index < 0) {
-            // remaining new list can be prepended
             break;
         }
 
@@ -619,7 +544,6 @@ static void push_down_x_fuzzy(int x, int16_t new_index) {
         assert(!column_is_nil(existing_col));
 
         if (new_col.yh < existing_col.yl) {
-            // fuzzy column is before the existing col, so just insert it
             int16_t tmp = new_index;
             new_index = new_col.next;
             new_col.next = fuzzy_column_heads[x];
@@ -627,81 +551,60 @@ static void push_down_x_fuzzy(int x, int16_t new_index) {
             if (new_index < 0) break;
             continue;
         }
-        // there is some overlap
         assert(existing_col.yl <= new_col.yh);
         if (new_col.scale < existing_col.scale) {
-            // fuzzy column is in front of existing column
             const auto &cf = new_col;
             auto &cb = existing_col;
 
             if (cf.yl <= cb.yl) {
                 if (cf.yh >= cb.yh) {
-                    // fuzzy column fully obscures existing column, so just move onto next existing one which may also overlap
                     existing_index = existing_col.next;
                 } else {
-                    // fuzzy column obscures the top of existing column, so the fuzzy column cannot be obscured, so insert it then move on
                     int16_t tmp = new_index;
                     new_index = new_col.next;
                     new_col.next = fuzzy_column_heads[x];
                     fuzzy_column_heads[x] = tmp;
-                    if (new_index < 0) break; // loop condition
+                    if (new_index < 0) break;
                 }
             } else {
                 if (cf.yh >= cb.yh) {
-                    // fuzzy column obscures the bottom of an existing column, so move on with the next existing column
                     existing_index = existing_col.next;
                 } else {
-                    // fuzzy column splits existing in two (it is in the middle), so we can insert the fuzzy column which
-                    // cannot be obscured
-
-                    // new column obscures the top of existing column, so insert the new column which is not obscured, and move onto the next existing column
                     int16_t tmp = new_index;
                     new_index = new_col.next;
                     new_col.next = fuzzy_column_heads[x];
                     fuzzy_column_heads[x] = tmp;
-                    if (new_index < 0) break; // loop condition
+                    if (new_index < 0) break;
                 }
             }
         } else {
-            // fuzzy column is behind existing column
             const auto &cf = existing_col;
             auto &cb = new_col;
             if (cf.yl <= cb.yl) {
                 if (cf.yh >= cb.yh) {
-                    // fuzzy column fully obscured by existing column, so free and move on
                     int16_t to_free_index = new_index;
                     new_index = new_col.next;
                     free_pd_column(to_free_index);
-                    if (new_index < 0) break; // loop condition
+                    if (new_index < 0) break;
                 } else {
-                    // existing column obscures the top of fuzzy column, so clip our fuzzy column
                     cb.yl = cf.yh + 1;
                     assert(cb.yl <= cb.yh);
-                    // ... and keep going with the same fuzzy column with the next existing column
                     existing_index = existing_col.next;
                 }
             } else {
                 if (cf.yh >= cb.yh) {
-                    // existing column obscures the bottom of fuzzy column, so clip fuzzy column
                     cb.yh = cf.yl - 1;
-                    // and then insert what is left (it is not obscured)
                     int16_t tmp = new_index;
                     new_index = new_col.next;
                     new_col.next = fuzzy_column_heads[x];
                     fuzzy_column_heads[x] = tmp;
-                    if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                    if (new_index < 0) break;
                 } else {
-                    // existing column splits new fuzzy in two (it is in the middle)
-                    // we clip the fuzzy column for the top half (and insert it as it is now not obscured),
-                    // and make a second new column for the bottom half.
-
-                    // bottom part
                     int16_t extra_index = alloc_pd_column(x);
                     if (extra_index >= 0) {
                         render_cols[extra_index] = cb;
                         render_cols[extra_index].yl = cf.yh + 1;
 
-                        // top part
                         cb.yh = cf.yl - 1;
 
                         render_cols[extra_index].next = new_col.next;
@@ -711,14 +614,12 @@ static void push_down_x_fuzzy(int x, int16_t new_index) {
 
                         existing_index = existing_col.next;
                     } else {
-                        // pretend existing column obscures the bottom of new column, so clip
                         cb.yh = cf.yl - 1;
-                        // and then insert what is left (it is not obscured)
                         int16_t tmp = new_index;
                         new_index = new_col.next;
                         new_col.next = fuzzy_column_heads[x];
                         fuzzy_column_heads[x] = tmp;
-                        if (new_index < 0) break; // loop condition (only checked when we insert our new column)
+                        if (new_index < 0) break;
                     }
                 }
             }
@@ -730,47 +631,21 @@ static void push_down_x_fuzzy(int x, int16_t new_index) {
         render_cols[tmp].next = fuzzy_column_heads[x];
         fuzzy_column_heads[x] = new_index;
     }
-//    dump_column(x+SCREENWIDTH, "after");
 }
 
 static void push_down_x(int x, int new_index) {
-#if DUMP_SORTING
-    //    if (x == 196 && render_cols[new_index].yl == 94 && render_cols[new_index].yh == 95) {
-    //        printf("Claraa\n");
-    //    }
-    if (0 && !x) {
-        dump_column(x, "Before insert");
-        dump_column_list(x, "Want to insert", new_index);
-        if (x >= 145 && render_cols[new_index].next != -1) {
-            printf("VLARN\n");
-        }
-    }
-#endif
 #if PICO_ON_DEVICE
-    //    gpio_put(22, 1);
 #endif
     push_down_x_guts(x, new_index);
 #if PICO_ON_DEVICE
-    //    gpio_put(22, 0);
-#endif
-
-#if DUMP_SORTING
-    if (0 && !x) {
-        dump_column(x, "After insert");
-        printf("\n");
-    }
 #endif
 }
 
 void pd_begin_frame() {
     DEBUG_PINS_SET(start_end, 1);
     if (gamestate == GS_LEVEL) {
-//        render_frame_index ^= 1;
     }
     render_frame_buffer = nullptr;
-#if 0 && !PICO_ON_DEVICE
-    printf("BEGIN FRAME %d rfb %p\n", render_frame_index, render_frame_buffer);
-#endif
     sem_release(&core1_wake);
 
     reset_framedrawables();
@@ -778,13 +653,9 @@ void pd_begin_frame() {
     textures.clear();
     patches.clear();
 #endif
-#if DUMP_SORTING
-    if (0) printf("BEGIN FRAME\n");
-#endif
-    // new
     memset(column_heads, -1, sizeof(column_heads));
-    memset(visplane_bit, 0, sizeof(visplane_bit)); // todo could do this with dma
-    for(uint i=0;i<count_of(not_fully_covered_cols);i++) not_fully_covered_cols[i] = 0; // only 3 of these so loop
+    memset(visplane_bit, 0, sizeof(visplane_bit));
+    for(uint i=0;i<count_of(not_fully_covered_cols);i++) not_fully_covered_cols[i] = 0;
     not_fully_covered_yl = 0;
     not_fully_covered_yh = MAIN_VIEWHEIGHT - 1;
     render_col_count = 0;
@@ -796,10 +667,6 @@ void pd_begin_frame() {
 static void interp_init() {
 #if USE_INTERP
     interp_config c = interp_default_config();
-//        interp_config_set_add_raw(&c, true);
-//        interp_config_set_shift(&c, 16);
-//        interp_config_set_mask(&c, 0, 6);
-//        interp_set_config(col_interp, 0, &c);
 
     c = interp_default_config();
     interp_config_set_add_raw(&c, true);
@@ -824,7 +691,7 @@ void pd_init() {
 #if !PICO_RP2350
     vpatchlists = (vpatchlists_t *)(USBCTRL_DPRAM_BASE + 0x400);
 #else
-    static_assert(SRAM_SCRATCH_X_BASE - 0xc00 >= SHORTPTR_BASE + 0x4000, ""); // avoid potential heap locations
+    static_assert(SRAM_SCRATCH_X_BASE - 0xc00 >= SHORTPTR_BASE + 0x4000, "");
     vpatchlists = (vpatchlists_t *)(SRAM_SCRATCH_X_BASE - 0xc00);
 #endif
 #else
@@ -848,7 +715,6 @@ void pd_add_span() {
 #define FORCE_ISCALE 1
 
 void pd_add_column(pd_column_type type) {
-    // --- VALIDATION AND CLAMPING
     int count = dc_yh - dc_yl;
     if (count < 0)
         return;
@@ -863,7 +729,6 @@ void pd_add_column(pd_column_type type) {
 #else
     iscale = dc_iscale;
 #endif
-    // todo record these
     if (iscale < DDA_MIN) {
         I_Error("dc_iscale %d\n", iscale);
     }
@@ -873,38 +738,23 @@ void pd_add_column(pd_column_type type) {
     fixed_t texturemid = dc_texturemid;
     if (texturemid < MINI) texturemid = MINI;
     if (texturemid > MAXI) texturemid = MAXI;
-    // --------
 
-    // todo it would be nice to defer filling this in in case we are entirely clipped - let's get some stats on that
     int rc_index = alloc_pd_column(dc_x);
     if (rc_index < 0) return;
     render_cols[rc_index].yl = dc_yl;
     render_cols[rc_index].yh = dc_yh;
     assert(render_cols[rc_index].yl >= 0 && render_cols[rc_index].yl < MAIN_VIEWHEIGHT && render_cols[rc_index].yh >= 0 && render_cols[rc_index].yh < MAIN_VIEWHEIGHT);
-    assert(!(pd_flag & 2)); // don't think this can happen
+    assert(!(pd_flag & 2));
     render_cols[rc_index].scale = pd_flag & 2 ? 0 : iscale;
     render_cols[rc_index].colormap_index = dc_colormap_index;
     render_cols[rc_index].next = -1;
     render_cols[rc_index].texturemid = DOWN_SHIFT(texturemid);
-#ifndef NDEBUG
-    #warning surpising off
-    // todo i wonder if we can fix this with a s small displacement? gather min/max
-#if 0
-    if (dc_iscale > 0x7fffff || dc_iscale < -0x800000) {
-        printf("pd_column fracs surprising iscale %08x\n", dc_iscale);
-    }
-    if (dc_texturemid > 0x1ffffff) {
-        printf("pd_column fracs surprising texturemid %08x\n", dc_texturemid);
-    }
-#endif
-#endif
 
     render_cols[rc_index].fd_num = dc_source.fd_num;
     render_cols[rc_index].col_hi = TO_COL_HI(dc_source.col);
     render_cols[rc_index].col_lo = TO_COL_LO(dc_source.col);
 #if !PICO_ON_DEVICE
     if (dc_source.real_id < 0) {
-        // patch
         patches.insert(-dc_source.real_id);
     } else {
         assert(dc_source.real_id < numtextures);
@@ -912,66 +762,22 @@ void pd_add_column(pd_column_type type) {
     }
 #endif
     push_down_x(dc_x, rc_index);
-
-#if SHOW_COLUMN_STATS
-    fixed_t frac;
-    fixed_t fracstep;
-
-    auto &p = unique_columns[dc_source];
-    column_count++;
-    // Framebuffer destination address.
-    // Use ylookup LUT to avoid multiply with ScreenWidth.
-    // Use columnofs LUT for subwindows?
-    //    dest = ylookup[dc_yl] + columnofs[dc_x];
-
-    // Determine scaling,
-    //  which is the only mapping to be done.
-    fracstep = dc_iscale;
-    fixed_t frac0 = frac = dc_texturemid + (dc_yl - centery) * fracstep;
-
-    // Inner loop that does the actual texture mapping,
-    //  e.g. a DDA-lile scaling.
-    // This is as fast as it gets.
-    do {
-#if SHOW_COSTLY_DATA_STATS
-        unique_column_source_pixels.insert(&dc_source[(frac >> FRACBITS) & 127]);
-#endif
-        frac += fracstep;
-    } while (count--);
-
-    if (frac < frac0) {
-        assert(false);
-        std::swap(frac, frac0);
-    }
-
-    if (p.first == 0 && p.second == 0) {
-        p.first = frac0;
-        p.second = frac;
-    } else {
-        p.first = std::min(p.first, frac0);
-        p.second = std::max(p.second, frac);
-    }
-#endif
 }
 
 void pd_add_masked_columns(uint8_t *ys, int seg_count) {
-    // --- VALIDATION AND CLAMPING
     fixed_t iscale;
 #if FORCE_ISCALE
     iscale = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
 #else
     iscale = dc_iscale;
 #endif
-    // todo record these
     if (iscale < DDA_MIN) {
         I_Error("dc_iscale %d\n", iscale);
     }
     if (iscale > DDA_MAX) {
         iscale = DDA_MAX;
     }
-    // --------
 
-    // todo it would be nice to defer filling this in in case we are entirely clipped - let's get some stats on that
     int rc_index = alloc_pd_column(dc_x);
     if (rc_index < 0) return;
     render_cols[rc_index].yl = ys[0];
@@ -981,31 +787,12 @@ void pd_add_masked_columns(uint8_t *ys, int seg_count) {
     assert(ys[1] >= ys[0]);
     render_cols[rc_index].scale = pd_flag & 2 ? 0 : iscale;
     render_cols[rc_index].colormap_index = dc_colormap_index;
-#if !FORCE_ISCALE
-    if (type != PDCOL_SKY) {
-        uint32_t foo = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
-        if (foo != dc_iscale && foo != dc_iscale - 1 && foo != dc_iscale + 1) {
-            printf("BOO %d : %d %d\b", foo, pd_scale, dc_iscale);
-        }
-    } else {
-        printf("FLARK\n");
-    }
-#endif
-    //    if (dc_yl < 0 || dc_yl > SCREENHEIGHT || dc_yh < 0 || dc_yh > SCREENHEIGHT) {
-    //        I_Error("pants %d %d", dc_yl, dc_yh);
-    //    }
-#ifndef NDEBUG
-    if (dc_iscale > 0x7fffff || dc_iscale < -0x800000 || dc_texturemid > 0x1ffffff) {
-        printf("pd_column fracs surprising %08x %08x\n", dc_iscale, dc_texturemid);
-    }
-#endif
 
     render_cols[rc_index].fd_num = dc_source.fd_num;
     render_cols[rc_index].col_hi = TO_COL_HI(dc_source.col);
     render_cols[rc_index].col_lo = TO_COL_LO(dc_source.col);
 #if !PICO_ON_DEVICE
     if (dc_source.real_id < 0) {
-        // patch
         patches.insert(-dc_source.real_id);
     } else {
         assert(dc_source.real_id < numtextures);
@@ -1038,46 +825,6 @@ void pd_add_masked_columns(uint8_t *ys, int seg_count) {
     } else {
         push_down_x(dc_x, first_index);
     }
-
-#if SHOW_COLUMN_STATS
-    fixed_t frac;
-    fixed_t fracstep;
-
-    auto &p = unique_columns[dc_source];
-    column_count++;
-    // Framebuffer destination address.
-    // Use ylookup LUT to avoid multiply with ScreenWidth.
-    // Use columnofs LUT for subwindows?
-    //    dest = ylookup[dc_yl] + columnofs[dc_x];
-
-    // Determine scaling,
-    //  which is the only mapping to be done.
-    fracstep = dc_iscale;
-    fixed_t frac0 = frac = dc_texturemid + (dc_yl - centery) * fracstep;
-
-    // Inner loop that does the actual texture mapping,
-    //  e.g. a DDA-lile scaling.
-    // This is as fast as it gets.
-    do {
-#if SHOW_COSTLY_DATA_STATS
-        unique_column_source_pixels.insert(&dc_source[(frac >> FRACBITS) & 127]);
-#endif
-        frac += fracstep;
-    } while (count--);
-
-    if (frac < frac0) {
-        assert(false);
-        std::swap(frac, frac0);
-    }
-
-    if (p.first == 0 && p.second == 0) {
-        p.first = frac0;
-        p.second = frac;
-    } else {
-        p.first = std::min(p.first, frac0);
-        p.second = std::max(p.second, frac);
-    }
-#endif
 }
 
 static int lightlevel(int visplane) {
@@ -1108,7 +855,6 @@ void pd_add_plane_column(int x, int yl, int yh, fixed_t scale, int floor, int fd
 }
 
 static void reclip_fuzz_columns() {
-    // re-add the fuzzy columns so they are correctly clipped
     for (int x = 0; x < SCREENWIDTH; x++) {
         int16_t cur = fuzzy_column_heads[x];
         fuzzy_column_heads[x] = -1;
@@ -1133,7 +879,6 @@ static int16_t predraw_visplanes() {
             auto &c = render_cols[i];
             uint8_t *p = screen_col + c.yl * SCREENWIDTH;
             uint8_t color = c.plane;
-//            printf("%d: %d -> %d %02x %d\n", x, c.yl, c.yh, color, c.texturemid == TEXTUREMID_PLANE);
             if (c.texturemid == TEXTUREMID_PLANE) {
                 uint8_t *vp = visplane_bit_col + c.yl * SCREENWIDTH / 8;
                 for (int y = c.yl; y <= c.yh; y++) {
@@ -1143,7 +888,6 @@ static int16_t predraw_visplanes() {
                     vp += SCREENWIDTH / 8;
                 }
                 *last = c.next;
-                // we replace c with two elements in the new free list of plane runs
                 flat_run *fr = (flat_run *) (&c);
                 i *= 2;
                 fr[0].next = (int16_t) (i + 1);
@@ -1167,14 +911,9 @@ static void re_sort_regular_columns_by_fd_num() {
             auto &c = render_cols[i];
             assert(c.texturemid != TEXTUREMID_PLANE);
             int16_t fd_next = fd_heads[c.fd_num];
-            // link is index with top bit set if x >= 256... note -1 would conflict with i == 0x7fff, x>=256
-            // which we don't care about because i would never be that high
             fd_heads[c.fd_num] = (x >> 8) ? (i | 0x8000) : i;
-            // loop over old list
             i = c.next;
-            // replace fd_num with 8 low bits of x
             c.x = x;
-            // and link remainder of old chain
             c.next = fd_next;
         }
     }
@@ -1182,7 +921,6 @@ static void re_sort_regular_columns_by_fd_num() {
 
 static void clip_columns(int yl, int yh) {
     memset(fd_heads, -1, sizeof(fd_heads));
-    // we will need to clip "not fully covered" columns too
     not_fully_covered_yl = yl;
     not_fully_covered_yh = yh;
     for (int x = 0; x < SCREENWIDTH; x++) {
@@ -1223,7 +961,7 @@ static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
 #define wait_for_input(x) ((void)0)
     th_bit_input_init(&bi, (const uint8_t *) sourcez);
 #endif
-    wait_for_input(512); // guess
+    wait_for_input(512);
     if (th_bit(&bi)) {
         pos = th_read_simple_decoder(&bi, pos, pos_size, flat_decoder_tmp, count_of(flat_decoder_tmp));
     } else {
@@ -1257,30 +995,25 @@ static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
 
         }
     }
-//                    printf("Pass %d, caching slot %d pic (%d)\n", pass, cache_slot, picnum);
     cached_flat_picnum[cache_slot] = picnum;
     DEBUG_PINS_CLR(flat_decode, 1);
     return flat_data;
 }
 
 static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
-//    printf("FRAME %d %d\n", pd_frame, numvisplanes);
     angle_t angle = (viewangle + x_to_viewangle(0)) >> ANGLETOFINESHIFT;
     fixed_t viewcosangle = finecosine(angle);
     fixed_t viewsinangle = finesine(angle);
 #if MERGE_DISTSCALE0_INTO_VIEWCOSSINANGLE
-    const fixed_t distscale0 = distscale(0); //0x00016a75; // todo i guess this is screen size based
+    const fixed_t distscale0 = distscale(0);
     viewcosangle = FixedMul(distscale0, viewcosangle);
     viewsinangle = FixedMul(distscale0, viewsinangle);
 #endif
-    // two passes; first pass we try to reuse flats we have decoded
     int cache_slot = 0;
     for(int pass=0;pass<2;pass++) {
         for (int i = 0; i < numvisplanes; i++) {
             int picnum = translate_picnum(visplanes[i].picnum);
             bool any = false;
-            // just realized our list of visplanes includes those that may have been fully clipped away, so duh.. we need
-            // to skip such things (this also includes the sky flat it turns out which shows up in visplanes)
             for(int vpcheck = flatnum_first[picnum]; vpcheck != -1; vpcheck = flatnum_next[vpcheck]) {
                 if (visplane_heads[vpcheck] != -1) {
                     any = true;
@@ -1289,19 +1022,15 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
             }
             if (any) {
 #if PICO_ON_DEVICE
-                restart_song_state |= 1; // we may not restart a song during this call because it may blow the stack
+                restart_song_state |= 1;
                 SafeUpdateSound();
                 restart_song_state &= ~1;
                 interp_init();
 #endif
-#if 0
-                source = (const uint8_t *) W_CacheLumpNum(firstflat + picnum, PU_STATIC);
-#else
                 uint8_t *flat_data = nullptr;
                 if (!pass) {
                     for(cache_slot=0;cache_slot<cached_flat_slots;cache_slot++) {
                         if (cached_flat_picnum[cache_slot] == picnum) {
-//                            printf("Pass %d, using slot %d pic (%d)\n", pass, cache_slot, picnum);
                             flat_data = cached_flat0 - cache_slot * 4096;
                         }
                     }
@@ -1316,13 +1045,12 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                 if (!flat_data) {
                     flat_data = decode_flat_to_slot(cache_slot, picnum);
                 }
-#endif
                 DEBUG_PINS_SET(render_flat, 2);
                 DEBUG_PINS_SET(render_thing, 2);
                 int8_t vp = flatnum_first[picnum];
                 flatnum_first[picnum] = -1;
 #if USE_INTERP
-                span_interp->base[2] = (uintptr_t) flat_data;//0x20020000;//(uintptr_t)W_CacheLumpNum(firstflat + pl->picnum, PU_STATIC);
+                span_interp->base[2] = (uintptr_t) flat_data;
 #endif
                 do {
                     visplane_t *pl = &visplanes[vp];
@@ -1330,7 +1058,6 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                     int last_y = -1;
                     fixed_t rel_height = abs(pl->height - viewz);
                     int startmap = ((LIGHTLEVELS - 1 - lightlevel(vp)) * 2) * NUMCOLORMAPS / LIGHTLEVELS;
-//                    int last_x_end = 0;
 
                     const lighttable_t *colormap;
                     fixed_t xstep;
@@ -1344,14 +1071,11 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                     for (int16_t fr = visplane_heads[vp]; fr != -1; fr = flat_runs[fr].next) {
                         int delta;
                         if (flat_runs[fr].y != last_y) {
-                            // abs rel height?
-                            // todo get rid of yslope?
                             fixed_t distance = FastFixedMul(rel_height, yslope[flat_runs[fr].y]);
                             xstep = FastFixedMul(distance, basexscale);
                             ystep = FastFixedMul(distance, baseyscale);
-                            // mved into viewcosangle/sinangle
 #if !MERGE_DISTSCALE0_INTO_VIEWCOSSINANGLE
-                            const fixed_t distscale0 = 0x00016a75; // todo i guess this is screen size based
+                            const fixed_t distscale0 = 0x00016a75;
                             fixed_t length = FastFixedMul(distance, distscale0);
                             xfrac = viewx + FastFixedMul(viewcosangle, length);
                             yfrac = -viewy - FastFixedMul(viewsinangle, length);
@@ -1370,9 +1094,7 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                                 const int8_t *planezlight = &grs.zlight[pl->lightlevel * MAXLIGHTZ];
                                 colormap_index = planezlight[index];
 #else
-                                // NOTE: we assume we have no IRQs on this core using the divider
                                 fixed_t scale = hw_divider_s32_quotient_inlined((SCREENWIDTH / 4), (index + 1));
-                                //fixed_t scale = (SCREENWIDTH / 4) / (index + 1);
                                 int level = startmap - scale;
 
                                 if (level < 0)
@@ -1387,8 +1109,7 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                             delta = flat_runs[fr].x_start;
                             last_y = flat_runs[fr].y;
                         } else {
-                            // we are in reverse x order
-                            delta = flat_runs[fr].x_start;// - last_x_end;
+                            delta = flat_runs[fr].x_start;
                         }
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
@@ -1412,14 +1133,12 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
 #else
                         position += delta * step;
 #endif
-                        //            printf("partial\n");
                         uint8_t *p = render_frame_buffer + flat_runs[fr].y * SCREENWIDTH + flat_runs[fr].x_start;
                         uint8_t *p_end = p + flat_runs[fr].x_end - flat_runs[fr].x_start;
                         while (p < p_end) {
 #if USE_INTERP
                             const uint8_t *texel = (const uint8_t *) span_interp->pop[2];
 #else
-                            // Calculate current texture index in u,v.
                             uint32_t xtemp = (position >> 4) & 0x0fc0;
                             uint32_t ytemp = (position >> 26);
                             uint32_t spot = xtemp | ytemp;
@@ -1431,7 +1150,6 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                             *p++ = colormap[*texel];
 #pragma GCC diagnostic pop
                         }
-//                        last_x_end = flat_runs[fr].x_end;
                     }
                     vp = flatnum_next[vp];
                 } while (vp != -1);
@@ -1456,8 +1174,6 @@ static void draw_visplanes(int16_t fr_list) {
         flatnum_first[picnum] = (int8_t) i;
     }
 #if USE_INTERP
-    // - visplanes -
-// todo only necessary on audio core
     interp_config c = interp_default_config();
     interp_config_set_add_raw(&c, true);
     interp_config_set_shift(&c, 4);
@@ -1471,7 +1187,6 @@ static void draw_visplanes(int16_t fr_list) {
     interp_set_config(span_interp, 1, &c);
 #endif
 
-    // first sort by visplane
     int16_t fr_pos = fr_list;
     for (int y = 0; y < viewheight; y++) {
         uint8_t *vp = &visplane_bit[y * (SCREENWIDTH / 8)];
@@ -1480,7 +1195,6 @@ static void draw_visplanes(int16_t fr_list) {
         uint8_t *p0 = &render_frame_buffer[y * SCREENWIDTH];
         uint8_t *p = p0;
         while (vp != vp_end) {
-//            printf("y %d, x %d + %d = %02x\n", y, (int)(vp- &visplane_bit[y * (SCREENWIDTH / 8)]), bit, *vp);
             assert(bit < 8);
             assert(0 == (*vp & ((1u << (bit)) - 1)));
             if (!*vp) {
@@ -1489,16 +1203,11 @@ static void draw_visplanes(int16_t fr_list) {
                 bit = 0;
                 continue;
             }
-            // new span starts within the 8 pixels
-            while (!(*vp & (1u << bit))) bit++, p++; // todo ctz table?
-//            printf("skipped ot y %d, x %d + %d plane=%d\n", y, (int)(vp- &visplane_bit[y * (SCREENWIDTH / 8)]), bit, *p);
+            while (!(*vp & (1u << bit))) bit++, p++;
             assert(bit < 8);
             assert(*p != 255);
             uint x_start = p - p0;
             uint8_t plane_num = *p;
-//            if (plane_num >= numvisplanes) {
-//                printf("WAHAHF x=%d y=%d %d %d *vp %02x bit %d %p\n", x_start, y, plane_num, numvisplanes, *vp, bit, p);
-//            }
             assert(plane_num < numvisplanes);
             while (bit < 8 && *p == plane_num && *vp & (1u << bit)) {
                 p++;
@@ -1520,7 +1229,7 @@ static void draw_visplanes(int16_t fr_list) {
                         p++;
                         bit++;
                     }
-                    assert(bit != 8); // should have been handled above by 8x case
+                    assert(bit != 8);
                     *vp &= ~((1u << bit) - 1);
                 }
             } else {
@@ -1548,53 +1257,11 @@ static void draw_visplanes(int16_t fr_list) {
 }
 
 static inline void col_render(uint8_t *dest, uint count, const uint8_t *source, fixed_t frac, fixed_t fracstep, const lighttable_t* colormap) {
-#if 0 && PICO_ON_DEVICE
-    col_interp->accum[0] = xs->col.frac;
-    col_interp->base[0] = xs->col.fracstep;
-    col_interp->base[2] = (uintptr_t)xs->col.source;
-
-    static_assert(BAND_HEIGHT == 8, ""); // needs code fixup
-    count = __fast_mul((BAND_HEIGHT - 1 - count), 14); // 12 is size of FULL_COL_PIXEL + 2 for add
-    uint32_t tmp;
-    __asm__ volatile (
-    ".syntax unified\n"
-
-    "add pc, %[r_count]\n"
-    "nop\n" // because adding 0 to pc above will jump 4 bytes, and this way we save an extra instruction in control flow for count -= 2
-
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-    FULL_COL_PIXEL
-    "add  %[r_dest], %[r_deststep]\n"
-
-    : [ r_dest] "+l" (dest),
-    [ r_tmp] "=&l" (tmp)
-    : [ r_interp] "l" (col_interp),
-    [ r_colormap] "l" (colormap),
-    [ r_palette] "l" (palette),
-    [ POP_FULL_OFFSET] "n" (SIO_INTERP0_POP_FULL_OFFSET - SIO_INTERP0_ACCUM0_OFFSET),
-    [ r_deststep ]"r" (SCREENWIDTH * 2),
-    [r_count] "r" (count)
-    :
-    );
-    xs->col.frac = col_interp->accum[0];
-#else
     do {
         *dest = colormap[source[(frac >> FRACBITS) & 127]];
         dest += SCREENWIDTH;
         frac += fracstep;
     } while (count--);
-#endif
 }
 
 struct patch_hash_entry_header {
@@ -1608,7 +1275,7 @@ struct patch_decode_info {
     const patch_t *patch;
     const uint16_t *col_offsets;
     const uint16_t *decoder;
-    uint data_index; // offset in patch of start of data (col_offsets relative to this)
+    uint data_index;
     patch_hash_entry_header header;
     uint16_t w;
 };
@@ -1616,11 +1283,9 @@ struct patch_decode_info {
 #define PATCH_HASH_ENTRY_HEADER_HWORDS 3
 static_assert(sizeof(struct patch_hash_entry_header)==2 * PATCH_HASH_ENTRY_HEADER_HWORDS, "");
 static inline int patch_hash(int patch_num) {
-    // todo better hash
     return patch_num & (PATCH_DECODER_HASH_SIZE - 1);
 }
 
-// returns positive for existing slot, inverted for where to put
 static inline int patch_offset_or_inverse_slot(int patch_num) {
     int slot = patch_hash(patch_num);
     int offset = patch_hash_offsets[slot];
@@ -1640,20 +1305,14 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
     int offset_or_inverse_slot = patch_offset_or_inverse_slot(patch_num);
     uint data_index = 3 + patch_has_extra(pdi.patch);
     if (!simple_path && offset_or_inverse_slot >= 0) {
-        data_index += ((uint8_t *) pdi.patch)[data_index * 2]; // skip over decoder metadata
+        data_index += ((uint8_t *) pdi.patch)[data_index * 2];
         patch_hash_entry_header *header = (patch_hash_entry_header *)(patch_decoder_circular_buf + offset_or_inverse_slot);
         assert(header->patch_num == patch_num);
         pdi.decoder = patch_decoder_circular_buf + offset_or_inverse_slot + PATCH_HASH_ENTRY_HEADER_HWORDS;
         pdi.header = *header;
-#if DECODER_DECODER_BUFFERS
-        printf("found patch=%d at offset %d\n", patch_num, offset_or_inverse_slot);
-#endif
     } else {
         DEBUG_PINS_SET(patch_decode, 1);
         int space_needed = patch_decoder_size_needed(pdi.patch) + PATCH_HASH_ENTRY_HEADER_HWORDS;
-#if DEBUG_DECODER_BUFFERS
-        printf("Need slot of size %d\n", space_needed);
-#endif
         uint16_t *pos;
         patch_hash_entry_header *header;
         if (simple_path) {
@@ -1663,17 +1322,11 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
             while (patch_decoder_circular_buf_write_pos >=
                    patch_decoder_circular_buf_write_limit - space_needed) {
                 if (patch_decoder_circular_buf_write_limit == PATCH_DECODER_CIRCULAR_BUFFER_SIZE) {
-                    // we have wrapped
                     patch_decoder_circular_buf_write_pos = patch_decoder_circular_buf_write_limit = 0;
                 } else {
-                    // we need to advance
                     patch_hash_entry_header *header = (patch_hash_entry_header *) (patch_decoder_circular_buf +
                                                                                    patch_decoder_circular_buf_write_limit);
                     if (header->patch_num) {
-                        // free the patch we now encounter
-#if DEBUG_DECODER_BUFFERS
-                        printf("Freeing slot (%d) at %08x->%08x\n", header->patch_num, patch_decoder_circular_buf_write_limit, patch_decoder_circular_buf_write_limit + header->size);
-#endif
                         uint slot = patch_hash(header->patch_num);
                         int16_t *last = &patch_hash_offsets[slot];
                         while (*last != -1 && *last != patch_decoder_circular_buf_write_limit) {
@@ -1688,16 +1341,12 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
                         }
                         patch_decoder_circular_buf_write_limit += header->size;
                     } else {
-                        // we've reached the end of what was there
                         patch_decoder_circular_buf_write_limit = PATCH_DECODER_CIRCULAR_BUFFER_SIZE;
                     }
                 }
             }
             pos = patch_decoder_circular_buf + patch_decoder_circular_buf_write_pos;
             uint slot = ~offset_or_inverse_slot;
-#if DEBUG_DECODER_BUFFERS
-            printf("Allocate slot %d (%d) at %08x limit %08x\n", slot, patch_num, patch_decoder_circular_buf_write_pos, patch_decoder_circular_buf_write_limit);
-#endif
             uint slot_offset = patch_decoder_circular_buf_write_pos;
             header = (patch_hash_entry_header *)(patch_decoder_circular_buf + slot_offset);
             assert( slot >=0 && slot < PATCH_DECODER_HASH_SIZE);
@@ -1708,16 +1357,14 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
         pos += PATCH_HASH_ENTRY_HEADER_HWORDS;
         pdi.decoder = pos;
         const uint8_t *sourcez = pdi.patch + data_index * 2 + 1;
-        data_index += ((uint8_t *) pdi.patch)[data_index * 2]; // skip over decoder metadata
+        data_index += ((uint8_t *) pdi.patch)[data_index * 2];
         th_bit_input bi;
         th_bit_input_init(&bi, (const uint8_t *) sourcez);
         header->encoding = th_read_bits(&bi, 1);
-        // todo make this correct for each core
 #define effective_decoder_buf_size sizeof(patch_decoder_tmp)
         static_assert(effective_decoder_buf_size <= count_of(patch_decoder_tmp), "");
-        //static_assert(effective_decoder_buf_size <= count_of(flat_decoder_tmp), "");
         uint8_t *decoder_tmp = simple_path ? flat_decoder_tmp : patch_decoder_tmp;
-        int decoder_tmp_use_estimate; // this is a very ugly hack, but saves us polluting the decoder stuff since none of the other users care
+        int decoder_tmp_use_estimate;
         switch (header->encoding) {
             case 0:
                 if (th_bit(&bi)) {
@@ -1725,19 +1372,10 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
                 } else {
                     pos = read_raw_pixels_decoder(&bi, pos, space_needed, decoder_tmp, effective_decoder_buf_size);
                 }
-                // pos-pdi.decoder_size (X) is equal to max_code_length * 2 + (count + 1) / 2 where count is elements used in decoder_tmp
-                // (count + 1) /2 < X
-                // count < 2X
-                // use_estimate = 2*count (as each element is 2 bytes)
-                // use_estimate < X
                 decoder_tmp_use_estimate = pos - pdi.decoder;
                 break;
             case 1:
                 pos = read_raw_pixels_decoder_c3(&bi, pos, space_needed, decoder_tmp, effective_decoder_buf_size);
-                // pos-pdi.decoder_size (X) is equal to max_code_length * 2 + count where count is elements used in decoder_tmp
-                // count < X
-                // use_estimate = 3*count (as each element is 3 bytes)
-                // use_estimate < 3X
                 decoder_tmp_use_estimate = (pos - pdi.decoder) * 3;
                 break;
             default:
@@ -1746,7 +1384,6 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
         assert(pos - pdi.decoder <= space_needed  - PATCH_HASH_ENTRY_HEADER_HWORDS);
         assert(pos <= patch_decoder_circular_buf + patch_decoder_circular_buf_write_limit);
         if (!simple_path) {
-            // we may have trashed some of our decoder tmp tables
             patch_decoder_tmp_table_patch_numbers[0] = 0;
             if (decoder_tmp_use_estimate > 256) {
                 patch_decoder_tmp_table_patch_numbers[1] = 0;
@@ -1763,7 +1400,7 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
             patch_decoder_size.record(header->size);
 #endif
             patch_decoder_circular_buf_write_pos += header->size;
-            patch_decoder_circular_buf[patch_decoder_circular_buf_write_pos] = 0; // we need a zero patch number to follow
+            patch_decoder_circular_buf[patch_decoder_circular_buf_write_pos] = 0;
         }
         pdi.header = *header;
         DEBUG_PINS_CLR(patch_decode, 1);
@@ -1771,21 +1408,21 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
     pdi.col_offsets = &((uint16_t*)pdi.patch)[data_index];
     uint w = patch_width(pdi.patch);
     assert(w > 0 && w <= 320);
-    pdi.data_index = (data_index + w) * 2 + 2; // + 2 because we have one extra col_data offset
+    pdi.data_index = (data_index + w) * 2 + 2;
     pdi.w = (uint16_t) w;
 }
 
 const uint8_t *get_patch_decoder_table(uint patch_num, const uint16_t *decoder) {
     if (get_core_num()) {
         th_make_prefix_length_table(decoder,
-                                    flat_decoder_tmp); // the table is large and quick to generate, so we don't cache
+                                    flat_decoder_tmp);
         return flat_decoder_tmp;
     } else {
         for (int i = 0; i < WHD_MAX_COL_UNIQUE_PATCHES; i++) {
             if (patch_num == patch_decoder_tmp_table_patch_numbers[i]) return patch_decoder_tmp + i * 256;
         }
         th_make_prefix_length_table(decoder,
-                                    patch_decoder_tmp); // the table is large and quick to generate, so we don't cache
+                                    patch_decoder_tmp);
         patch_decoder_tmp_table_patch_numbers[0] = patch_num;
         return patch_decoder_tmp;
     }
@@ -1793,17 +1430,12 @@ const uint8_t *get_patch_decoder_table(uint patch_num, const uint16_t *decoder) 
 
 const uint8_t *get_patch_decoder_table(uint patch_num, const uint16_t *decoder, int pos) {
     if (patch_num == patch_decoder_tmp_table_patch_numbers[pos]) return patch_decoder_tmp + pos * 256;
-#if DEBUG_DECODER
-    printf("Get decoder %d table pos %d\n", patch_num, pos);
-#endif
-    th_make_prefix_length_table(decoder, patch_decoder_tmp + pos * 256); // the table is large and quick to generate, so we don't cache
+    th_make_prefix_length_table(decoder, patch_decoder_tmp + pos * 256);
     patch_decoder_tmp_table_patch_numbers[pos] = patch_num;
     return patch_decoder_tmp + pos * 256;
 }
 
 static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads, uint8_t *col_height, int translated) {
-    // fix up the sky scale (we had to preserve the original scale for column clipping/sorting)
-    //  note: we do this as a rare edge case here, rather than checking in loops
     if (patch_num == skytexture_patch) {
         for(int j=patch_head; j != -1;) {
             auto &c = render_cols[j & 0x7fffu];
@@ -1814,9 +1446,6 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
     patch_decode_info pdi;
     get_patch_decoder(patch_num, &pdi);
     assert(pdi.w <= WHD_PATCH_MAX_WIDTH);
-    // moved these to the caller because not enough stack on core 1, core 0 can use a fixed 256 size since it seems to have enough stack (it isn't calling audio from here)
-//    int16_t col_heads[pdi.w];
-//    uint8_t col_height[pdi.w];
     memset(col_heads, -1, pdi.w * 2);
     int i = patch_head;
     assert(i != -1);
@@ -1830,21 +1459,15 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
         i = c.next;
         c.next = tmp;
 
-        // we actually don't know how many pixels are in the column without looking at the run data, however
-        // we can see the last pixel we've used, which means, as a bonus, we won't decode all of a column when we only
-        // use the top
         fixed_t texturemid = UP_SHIFT(c.texturemid);
         fixed_t fracstep = DDA_UP_SHIFT(c.scale);
         if (!fracstep) fracstep = 0x10000;
         fixed_t start = (texturemid + (c.yl - centery) * fracstep) >> FRACBITS;
         fixed_t end = (texturemid + (c.yh - centery) * fracstep) >> FRACBITS;
         if (start < -1) {
-//            printf("Awooga\n");
-            end = 128; // todo gate on texture only (it should not happen otherwise)
+            end = 128;
         }
-//        printf("tm %08x fracstep %08x yl %d yh %d centery %d flan %08x end %d\n", texturemid, fracstep, c.yl, c.yh, centery, (texturemid + (c.yh - centery) * fracstep), end);
         if (end < 0) end = 0;
-//        assert(end >= 0 && end < 256);
         if (end >= h) end = h-1;
         if (tmp == -1 || end > col_height[col]) col_height[col] = (uint8_t)end;
     } while (i != -1);
@@ -1854,7 +1477,7 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
     for(int col = 0; col < pdi.w; col++) {
         i = col_heads[col];
         if (!(col & 63) && get_core_num()) {
-            restart_song_state |= 1; // we may not restart a song during this call because it may blow the stack
+            restart_song_state |= 1;
             SafeUpdateSound();
             restart_song_state &= ~1;
         }
@@ -1867,9 +1490,9 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
             uint8_t pixels[257];
             th_bit_input bi;
             if (patch_byte_addressed(pdi.patch)) {
-                th_bit_input_init(&bi, pdi.patch + pdi.data_index + col_offset); // todo read off end potential
+                th_bit_input_init(&bi, pdi.patch + pdi.data_index + col_offset);
             } else {
-                th_bit_input_init_bit_offset(&bi, pdi.patch + pdi.data_index, col_offset); // todo read off end potential
+                th_bit_input_init_bit_offset(&bi, pdi.patch + pdi.data_index, col_offset);
             }
             if (!pdi.header.encoding) {
                 for (int j = 0; j <= col_height[col]; j++) {
@@ -1877,7 +1500,6 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
                 }
             } else {
                 for (int j = 0; j <= col_height[col]; j++) {
-//                    uint16_t p = th_decode_16(rp_decoder, &bi);
                     uint16_t p = th_decode_table_special_16(pdi.decoder, patch_decoder_table, &bi);
                     if (p < 256) {
                         pixels[j] = p;
@@ -1892,8 +1514,6 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
                 }
             }
 #if USE_PICO_NET
-            // bit of a waste of time mostly. would be cheaper to change the decoder tables, but then again
-            // that is a lot of dealing with polluting caches, so unless this causes marked slowdown, go with this
             if (translated) {
                 int base = 0x80 - translated * 0x20;
                 for (int j = 0; j <= col_height[col]; j++) {
@@ -1935,17 +1555,6 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
                     fixed_t fracstep = DDA_UP_SHIFT(c.scale);
                     if (!fracstep) fracstep = 0x10000;
                     fixed_t frac = UP_SHIFT(c.texturemid) + (c.yl - centery) * fracstep;
-//                    if (get_core_num()) {
-//                        for(int yy=c.yl;yy<=c.yh;yy++) {
-//                            p[0] = 0xfc;
-//                            p += SCREENWIDTH;
-//                        }
-//                    } else {
-//                        for(int yy=c.yl;yy<=c.yh;yy++) {
-//                            p[0] = 0x5;
-//                            p += SCREENWIDTH;
-//                        }
-//                    }
                     col_render(p, c.yh - c.yl, pixels, frac, fracstep, dc_colormap);
                     i = c.next;
                 } while (i != -1);
@@ -1960,10 +1569,8 @@ static void draw_composite_columns(int texture_num, int tex_head) {
     memset(col_heads, -1, sizeof(col_heads));
     int i = tex_head;
     assert(i != -1);
-    // todo not sure this is beneficial
     int min = 128;
     int max = 0;
-//    printf("DCC tex=%d\n", texture_num);
     do {
         auto &c = render_cols[i & 0x7fffu];
         uint col = FROM_COL_HI_LO(c.col_hi, c.col_lo);
@@ -1973,9 +1580,6 @@ static void draw_composite_columns(int texture_num, int tex_head) {
         i = c.next;
         c.next = tmp;
 
-        // we actaully don't know how many pixels are in the column without looking at the run data, however
-        // we can see the last pixel we've used, which means, as a bonus, we won't decode all of a column when we only
-        // use the top
         fixed_t texturemid = UP_SHIFT(c.texturemid);
         fixed_t fracstep = DDA_UP_SHIFT(c.scale);
         if (!fracstep) fracstep = 0x10000;
@@ -1990,14 +1594,10 @@ static void draw_composite_columns(int texture_num, int tex_head) {
         }
     } while (i != -1);
 
-#if DEBUG_COMPOSITE
-    printf("Texture %d h=%d, %d->%d\n", texture_num, texture_height(texture_num)>>FRACBITS, min, max);
-#endif
     int pc = whd_textures[texture_num].patch_count;
     assert(pc);
     uint8_t *patch_table = &((uint8_t *)whd_textures)[whd_textures[texture_num].metdata_offset];
     uint8_t *metadata = patch_table + pc * 2;
-    // skip over the non composite column metadata (always pretty small)
     uint xx=0;
     while (xx < w) {
         uint b = *metadata++;
@@ -2009,37 +1609,20 @@ static void draw_composite_columns(int texture_num, int tex_head) {
         pdis[p].header.patch_num = 0;
     }
     for(uint base = 0; base < w;) {
-        // we have
-        // 0 - number of cols - 1
-        // 1 - array of patches {
-        //      [0] local patch_num
-        //      [1] (128 for last) | (height - 1)
-        //      [2] originx
-        //      [3] originy
-        // }
         uint limit = base + *metadata++ + 1;
         assert(limit <= w);
         uint col;
-        // if the first localpatch is 0xff, this is a run of single patches (which
-        // don't come to this function)
         if (metadata[0] != 0xff) {
-#if DEBUG_COMPOSITE
-            printf("composites, limit %d\n", limit);
-#endif
-            // quick check for no columns in this range
             for(col = base; col < limit; col++) {
                 if (col_heads[col] != -1) break;
             }
-    #if DEBUG_DECODER
-            printf("Texture %d base cols %d->%d skip %d\n", texture_num, base, limit, col == limit);
-    #endif
             if (col != limit) {
                 struct {
                     uint8_t y;
                     uint8_t count;
-                    uint8_t pdi_index; // 0xff for memcpy
+                    uint8_t pdi_index;
                     uint8_t col;
-                    uint8_t src_offset; // for memcpy this is the source
+                    uint8_t src_offset;
                 } runs[WHD_MAX_COL_SEGS];
                 int run_count = 0;
                 int y = 0;
@@ -2053,34 +1636,19 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                     }
                     int length = 1 + (m1 & 0x7f);
                     if (local_patch & WHD_COL_SEG_MEMCPY) {
-                        // note y < max, because we only copy from above, and indeed having y > max in non local_patch & 0x80 causes us to not know how many pixels to draw
-                        if (y <= max && (y + length > min || (local_patch & WHD_COL_SEG_MEMCPY_SOURCE))) { // 0x20 means used for memcpy
+                        if (y <= max && (y + length > min || (local_patch & WHD_COL_SEG_MEMCPY_SOURCE))) {
                             assert(run_count < WHD_MAX_COL_SEGS);
                             runs[run_count].pdi_index = local_patch & WHD_COL_SEG_MEMCPY_IS_BACKWARDS ? 0xff : 0xfe;
-                            // todo we could clip more, but barely seems worth it
                             runs[run_count].y = y;
                             runs[run_count].src_offset = metadata[2];
                             runs[run_count].count = std::min(1 + max - y, length);
-#if DEBUG_COMPOSITE
-                            printf("  memcpy %d <- %d + %d\n", y, runs[run_count].src_offset, length);
-#endif
                             run_count++;
                         }
                         metadata += 3;
                     } else {
-                        // note y < max, because we only copy from above, and indeed having y > max in non local_patch & 0x80 causes us to not know how many pixels to draw
-                        if (y <= max && (y + length > min || (local_patch & 0x20))) { // 0x20 means used for memcpy
-                            // todo bitfields here
-                            // 0qzy xxxx include y start    : <length> <xoff> (if y <y>) (if z <yoff>)
-                            //    q means needed for memcpy
-                            // 1yyy yyyy memcpy             : <length> (y is start y)
-                            // 1111 1111 single columns (ignore) _ eqqivalent to memcpy from 0x7f which would be silly
-                            // todo local_patch_mapping? probably unnecessary as we don't often have the same patch in a column
+                        if (y <= max && (y + length > min || (local_patch & 0x20))) {
                             local_patch &= 0xf;
                             int patch_num = patch_table[local_patch * 2] | (patch_table[local_patch * 2 + 1] << 8);
-    #if DEBUG_DECODER
-                            printf("  looking for local patch %d (%d) offset %d,%d\n", local_patch, patch_num, (int8_t)metadata[2], (int8_t)metadata[3]);
-    #endif
                             uint p;
                             for (p = 0; p < count_of(pdis); p++) {
                                 if (pdis[p].header.patch_num == patch_num) {
@@ -2088,32 +1656,21 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                 }
                             }
                             if (p == count_of(pdis)) {
-                                assert(used_this_time < 15); // simply for this crappy table
+                                assert(used_this_time < 15);
                                 static const int lookup[15] = {
                                         3, 3, 3, 3, 3, 3, 3, 3,
                                         2, 2, 2, 2, 1, 1, 0
                                 };
                                 p = lookup[used_this_time];
-    #if DEBUG_DECODER
-                                printf("    not found, inserting at index %d\n", p);
-    #endif
                                 get_patch_decoder(patch_num, pdis, p, count_of(pdis));
-                            } else {
-    #if DEBUG_DECODER
-                                printf("    found at index %d\n", p);
-    #endif
                             }
                             used_this_time |= (1u << p);
                             assert(run_count <= WHD_MAX_COL_SEGS);
                             runs[run_count].pdi_index = p;
-                            // todo we could clip more, but barely seems worth it
                             runs[run_count].y = y;
                             runs[run_count].col = metadata[2] - base;
                             runs[run_count].src_offset = metadata[3];
                             runs[run_count].count = std::min(1 + max - y, length);
-#if DEBUG_COMPOSITE
-                            printf("  patch %d, %d + %d\n", patch_num, y, length);
-#endif
                             run_count++;
                         }
                         metadata += 4;
@@ -2124,21 +1681,16 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                 const uint8_t *decoder_tables[count_of(pdis)];
                 for (uint p = 0; p < count_of(pdis); p++) {
                     if (used_this_time & (1u << p)) {
-                        // unfortunate state... one of our (cached) decoders got deleted during the loop allocating new ones
-                        // note we do this test here rather than in a separate loop above as it is rare, and it saves us another loop in the common case
                         if (!pdis[p].decoder) {
                             get_patch_decoder(pdis[p].header.patch_num, pdis, p, count_of(pdis));
-                            p = -1; continue; // start loop over (we may have freed something from the previous iteration
-                            // note we assume that we can always actually fit the decoders for all count_of(pdis) (4) patches so this loop will terminate
+                            p = -1; continue;
                         }
                         decoder_tables[p] = get_patch_decoder_table(pdis[p].header.patch_num, pdis[p].decoder, p);
                     }
                 }
-    #if 1
                 for (col = base; col < limit; col++) {
                     i = col_heads[col];
                     if (i != -1) {
-    #if 1
                         uint8_t pixels[129];
                         for(int r=0;r<run_count;r++) {
                             const auto &run = runs[r];
@@ -2148,12 +1700,10 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                     for (int yy = 0; yy < run.count; yy++) {
                                         pixels[run.y + yy] = pixels[run.src_offset + yy];
                                     }
-//                                    memset(pixels+run.y, 0xfc, run.count);
                                 } else {
                                     for (int yy = run.count-1; yy >= 0; yy--) {
                                         pixels[run.y + yy] = pixels[run.src_offset + yy];
                                     }
-//                                    memset(pixels+run.y, 0xfe, run.count);
                                 }
                             } else {
                                 const auto &pdi = pdis[run.pdi_index];
@@ -2169,10 +1719,10 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                 th_bit_input bi;
                                 if (patch_byte_addressed(pdi.patch)) {
                                     th_bit_input_init(&bi, pdi.patch + pdi.data_index +
-                                                           col_offset); // todo read off end potential
+                                                           col_offset);
                                 } else {
                                     th_bit_input_init_bit_offset(&bi, pdi.patch + pdi.data_index,
-                                                                 col_offset); // todo read off end potential
+                                                                 col_offset);
                                 }
                                 uint8_t *lp = pixels + run.y;
                                 if (!pdi.header.encoding) {
@@ -2183,12 +1733,11 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                         lp[j] = th_decode_table_special(pdi.decoder, patch_decoder_table, &bi);
                                     }
                                 } else {
-    #pragma GCC diagnostic push
-    #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
                                     uint8_t prev_pixel;
-    #pragma GCC diagnostic pop
+#pragma GCC diagnostic pop
                                     for (int j = 0; j < run.src_offset; j++) {
-                                        //                    uint16_t p = th_decode_16(rp_decoder, &bi);
                                         uint16_t p = th_decode_table_special_16(pdi.decoder, patch_decoder_table, &bi);
                                         if (p < 256) {
                                             prev_pixel = p;
@@ -2199,7 +1748,6 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                         }
                                     }
                                     for (int j = 0; j < run.count; j++) {
-                                        //                    uint16_t p = th_decode_16(rp_decoder, &bi);
                                         uint16_t p = th_decode_table_special_16(pdi.decoder, patch_decoder_table, &bi);
                                         if (p < 256) {
                                             lp[j] = p;
@@ -2219,9 +1767,9 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                             pixels[hh] = pixels[hh - 1];
                         }
                         if (fixedcolormap) {
-    #if NO_USE_DC_COLORMAP
+#if NO_USE_DC_COLORMAP
                             should_be_const lighttable_t *dc_colormap = colormaps + 256 * fixedcolormap;
-    #endif
+#endif
                             do {
                                 const auto &c = render_cols[i & 0x7fffu];
                                 uint8_t *p = render_frame_buffer + __mul_instruction(c.yl, SCREENWIDTH) + c.x +
@@ -2238,9 +1786,9 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                 const auto &c = render_cols[i & 0x7fffu];
                                 uint8_t *p = render_frame_buffer + __mul_instruction(c.yl, SCREENWIDTH) + c.x +
                                              ((i & 0x8000u) >> 7u);
-    #if NO_USE_DC_COLORMAP
+#if NO_USE_DC_COLORMAP
                                 should_be_const lighttable_t *dc_colormap = colormaps + 256 * c.colormap_index;
-    #endif
+#endif
                                 assert (c.texturemid != TEXTUREMID_PLANE);
                                 fixed_t fracstep = DDA_UP_SHIFT(c.scale);
                                 if (!fracstep) fracstep = 0x10000;
@@ -2249,38 +1797,9 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                                 i = c.next;
                             } while (i != -1);
                         }
-    #else
-                        uint8_t color = texture_num & 0xff;
-                    do {
-                        const auto &c = render_cols[i & 0x7fffu];
-                        uint8_t *p =
-                                render_frame_buffer + __mul_instruction(c.yl, SCREENWIDTH) + c.x + ((i & 0x8000u) >> 7u);
-                        assert (c.texturemid != TEXTUREMID_PLANE);
-    #if NO_USE_DC_COLORMAP
-                        should_be_const lighttable_t *dc_colormap = colormaps + 256 * c.colormap_index;
-    #endif
-                        uint8_t lcolor = dc_colormap[color];
-    //                    fixed_t texturemid = UP_SHIFT(c.texturemid);
-    //                    fixed_t fracstep = DDA_UP_SHIFT(c.scale);
-    //                    fixed_t start = (texturemid + (c.yl - centery) * fracstep) >> FRACBITS;
-    //                    fixed_t end = (texturemid + (c.yh - centery) * fracstep) >> FRACBITS;
-    //                    if (end > 128) lcolor = 0xfc;
-                        for (int y = 0; y <= c.yh - c.yl; y++) {
-                            *p = lcolor;
-                            p += SCREENWIDTH;
-                        }
-                        i = c.next;
-                    } while (i != -1);
-
-    #endif
-
                     }
                 }
-    #endif
             } else {
-#if DEBUG_COMPOSITE
-                printf("  no cols though\n");
-#endif
                 int last;
                 do {
                     last = metadata[1] & 0x80;
@@ -2293,19 +1812,14 @@ static void draw_composite_columns(int texture_num, int tex_head) {
                 } while (!last);
             }
         } else {
-#if DEBUG_COMPOSITE
-            printf("single patch, limit %d\n", limit);
-#endif
             metadata += 2;
         }
         base = limit;
     }
 }
 
-// noinline as it uses alloca
 static void __noinline draw_regular_columns(int core) {
     if (!core) {
-        // on core 0 draw the textures first
         for(int fd_num=0; fd_num < num_framedrawables; fd_num++) {
             int i = fd_heads[fd_num];
             if (i != -1 && framedrawables[fd_num].real_id > 0) {
@@ -2319,10 +1833,8 @@ static void __noinline draw_regular_columns(int core) {
     uint8_t *buffer;
     if (core) {
         static_assert(sizeof(visplane_bit) >= WHD_PATCH_MAX_WIDTH, "");
-        // visplane_bit is no longer used on core 1 as we've already drawn
         buffer = visplane_bit;
     } else {
-        // on core 0 we can use the stack
         buffer = (uint8_t *)__builtin_alloca(WHD_PATCH_MAX_WIDTH * 3);
     }
     for(int fd_num=0; fd_num < num_framedrawables; fd_num++) {
@@ -2331,7 +1843,7 @@ static void __noinline draw_regular_columns(int core) {
             uint32_t save = spin_lock_blocking(lock);
             int id = framedrawables[fd_num].real_id;
             if (id < 0) {
-                framedrawables[fd_num].real_id = 0; // mark as done
+                framedrawables[fd_num].real_id = 0;
             }
             spin_unlock(lock, save);
             if (id < 0) {
@@ -2372,7 +1884,6 @@ static void draw_fuzz_columns() {
                 for (int y = 0; y <= yh - yl; y++) {
                     *p = darken_map[p[fuzzoffset[fuzzpos]]];
 
-                    // Clamp table lookup index.
                     if (++fuzzpos == FUZZTABLE)
                         fuzzpos = 0;
                     p += SCREENWIDTH;
@@ -2398,7 +1909,6 @@ static void draw_splash(int patch_num, int top, int bottom, uint8_t *dest, int s
         col = 0;
         stride = SCREENWIDTH;
     } else {
-        // hack to draw only one column
         col = single_col;
         w = col + 1;
         stride = 1;
@@ -2411,15 +1921,12 @@ static void draw_splash(int patch_num, int top, int bottom, uint8_t *dest, int s
         }
         th_bit_input bi;
         if (patch_byte_addressed(pdi.patch)) {
-            th_bit_input_init(&bi, pdi.patch + pdi.data_index + col_offset); // todo read off end potential
+            th_bit_input_init(&bi, pdi.patch + pdi.data_index + col_offset);
         } else {
-            th_bit_input_init_bit_offset(&bi, pdi.patch + pdi.data_index, col_offset); // todo read off end potential
+            th_bit_input_init_bit_offset(&bi, pdi.patch + pdi.data_index, col_offset);
         }
         if (!pdi.header.encoding) {
-            assert(false); // we don't have this
-//            for (int j = 0; j <= h; j++) {
-//                pixels[j] = th_decode_table_special(pdi.decoder, patch_decoder_table, &bi);
-//            }
+            assert(false);
         } else {
             int y;
 
@@ -2470,10 +1977,7 @@ void maybe_draw_single_screen(int patch_num) {
 
 void draw_stbar_on_framebuffer(int frame, boolean refresh) {
     V_BeginPatchList(vpatchlists->framebuffer);
-    // we call ST_drawwidgets directly as we don't want to mess with palette stuff (we call this during startup when not initialized)
-//    ST_Drawer(false, refresh);
     ST_drawWidgets(refresh);
-    // draw the status bar onto the bottom (now non visible part of the top buffer)
     I_VideoBuffer = frame_buffer[frame] - 32 * SCREENWIDTH;
     V_RestoreBuffer();
     V_DrawPatchList(vpatchlists->framebuffer);
@@ -2519,16 +2023,14 @@ void draw_fullscreen_background(int top, int bottom) {
                         }
                     }
                     if (!flat_data) {
-                        // just use slot 0
                         assert(cached_flat_slots);
                         cache_slot = 0;
-                        flat_data = decode_flat_to_slot(cache_slot, picnum - firstflat); // note this uses core1's data area, but it is not drawing flats at the moment
+                        flat_data = decode_flat_to_slot(cache_slot, picnum - firstflat);
                     }
-                    // todo is this rotated 90 degress
                     for (int y = top; y < bottom; y++) {
                         uint8_t *src = flat_data + (y & 63);
                         for(int i=0;i<SCREENWIDTH;i++) {
-                            *top_pixel++ = src[(i&63)*64]; // patch is x/y flipped by decode for reasons i now forget :-)
+                            *top_pixel++ = src[(i&63)*64];
                         }
                     }
                 }
@@ -2553,7 +2055,6 @@ void draw_fullscreen_background(int top, int bottom) {
         draw_splash(patch_num, top, bottom, top_pixel);
     }
     if (gamestate == GS_INTERMISSION) {
-        // need to draw the initial text
         V_BeginPatchList(vpatchlists->framebuffer);
         WI_Drawer();
         if (top >= MAIN_VIEWHEIGHT) {
@@ -2570,14 +2071,12 @@ void draw_fullscreen_background(int top, int bottom) {
 }
 
 static void uh_oh_discard_columns(int render_col_limit) {
-//    memset(render_frame_buffer, 0xfc, SCREENWIDTH * MAIN_VIEWHEIGHT); // not quite right in clip
-    for (int x = 0; x < SCREENWIDTH * 2; x++) { // >= SCREENWIDTH these are fuzzy columns
+    for (int x = 0; x < SCREENWIDTH * 2; x++) {
         int16_t *last = &column_heads[x];
         int16_t i = *last;
         while (i >= 0) {
             auto &c = render_cols[i];
             if (i >= render_col_limit) {
-                // we have to throw it out, but we will draw something - black is as good as anything i guess
                 if (x < SCREENWIDTH) {
                     uint8_t *dest = render_frame_buffer + x + c.yl * SCREENWIDTH;
                     for(int y = c.yh -c.yl; y >= 0; y--, dest += SCREENWIDTH) {
@@ -2593,49 +2092,46 @@ static void uh_oh_discard_columns(int render_col_limit) {
         }
     }
 }
+
 void pd_end_frame(int wipe_start) {
+    static uint8_t pef_dbg = 0;
+    bool trace = (pef_dbg < 3);
+    if (trace) {
+        printf("DBG: pef1 ws=%d freed=%d\n", wipe_start, (int)sem_available(&display_frame_freed));
+        fflush(stdout);
+    }
     DEBUG_PINS_SET(start_end, 2);
 #if !PICO_ON_DEVICE
-//    tex_count.record_print(textures.size());
-//    patch_count.record_print(patches.size());
-//    patch_decoder_size.print_summary();
-//    patch_decoder_size.reset();
 #endif
-    // these were only clipped as they were inserted (so may be more obscured)
     reclip_fuzz_columns();
 #if PICO_ON_DEVICE
-//    gpio_put(22, 1);
     while (!sem_available(&display_frame_freed)) {
         I_UpdateSound();
     }
-//    gpio_put(22, 0);
 #endif
     sem_acquire_blocking(&display_frame_freed);
+    if (trace) {
+        printf("DBG: pef2 got freed\n");
+        fflush(stdout);
+    }
     bool showing_help = inhelpscreens;
     static boolean was_in_help;
     if (gamestate == GS_LEVEL) {
         if (!wipestate && (!showing_help || !was_in_help)) render_frame_index ^= 1;
     } else {
-        // we expect all the rendering code to be a no-op
         assert(render_col_count == 0);
     }
     render_frame_buffer = frame_buffer[render_frame_index];
-#if 0 && !PICO_ON_DEVICE
-    printf("END FRAME %d %p ws %d cols %d\n", render_frame_index, render_frame_buffer, wipe_start, render_col_count);
-#endif
 
     DEBUG_PINS_SET(full_render, 1);
 
     uint8_t *list_buffer_limit = list_buffer + count_of(list_buffer);
     if (!inhelpscreens) {
         if (was_in_help) {
-//            // todo graham, wtf this was a complete guess - why should this be necessary, and if so why
-//            //  not for splash screens
-//            memset(patch_decoder_tmp_table_patch_numbers, 0, sizeof(patch_decoder_tmp_table_patch_numbers));
             next_video_type = gamestate == GS_LEVEL ? VIDEO_TYPE_DOUBLE : VIDEO_TYPE_SINGLE;
             wipestate = WIPESTATE_NONE;
-            post_wipecount = 0; // this causes us to redraw intermission screens
-            sub_gamestate = 0; // and splash screens
+            post_wipecount = 0;
+            sub_gamestate = 0;
         }
         switch (wipestate) {
             case WIPESTATE_NONE: {
@@ -2647,19 +2143,16 @@ void pd_end_frame(int wipe_start) {
                         draw_fullscreen_background(0, MAIN_VIEWHEIGHT - 32);
                     }
                     if (next_video_type == VIDEO_TYPE_DOUBLE) {
-                        // coming from level already, so draw statusbar
-                        draw_stbar_on_framebuffer(render_frame_index, false); // argh it is the wrong status bar
+                        draw_stbar_on_framebuffer(render_frame_index, false);
                     }
-                    clip_columns(0, MAIN_VIEWHEIGHT - 32 -
-                                    1); // note this is a noop in non GS_LEVEL so don't bother to add if
+                    clip_columns(0, MAIN_VIEWHEIGHT - 32 - 1);
                     next_video_type = VIDEO_TYPE_WIPE;
-                    // steal space for our wipe data structures
                     memset(cached_flat_picnum, -1, sizeof(cached_flat_picnum));
                     wipe_yoffsets_raw = (int16_t *) (list_buffer_limit - 4096);
                     wipe_yoffsets = list_buffer_limit - 4096 + SCREENWIDTH * 2;
 
                     memset(wipe_yoffsets, 0, SCREENWIDTH);
-                    wipe_yoffsets_raw[0] = -6;//-(M_Random() % 12);
+                    wipe_yoffsets_raw[0] = -6;
                     for (int i = 1; i < SCREENWIDTH; i++) {
                         int r = (M_Random() % 3) - 1;
                         wipe_yoffsets_raw[i] = wipe_yoffsets_raw[i - 1] + r;
@@ -2667,7 +2160,7 @@ void pd_end_frame(int wipe_start) {
                         else if (wipe_yoffsets_raw[i] == -12) wipe_yoffsets_raw[i] = -11;
                     }
                     wipe_linelookup = (uint32_t *) (wipe_yoffsets + SCREENWIDTH);
-                    uint screen_front = render_frame_index ^ 1; // what was currently displayed
+                    uint screen_front = render_frame_index ^ 1;
                     uint32_t base;
 #if PICO_ON_DEVICE
                     base = (uintptr_t) &frame_buffer[0][0];
@@ -2691,9 +2184,7 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case WIPESTATE_REDRAW1: {
-                // we need to render the bottom of the screen
-                clip_columns(MAIN_VIEWHEIGHT - 32,
-                             MAIN_VIEWHEIGHT - 1); // note this is a noop in non GS_LEVEL so don't bother to add if
+                clip_columns(MAIN_VIEWHEIGHT - 32, MAIN_VIEWHEIGHT - 1);
                 if (gamestate != GS_LEVEL) {
                     draw_fullscreen_background(MAIN_VIEWHEIGHT - 32, MAIN_VIEWHEIGHT);
                 }
@@ -2714,7 +2205,6 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case WIPESTATE_SKIP3: {
-                // todo check we are on the right frame before exiting
                 if (wipe_min >= 200) {
                     next_video_type = gamestate == GS_LEVEL ? VIDEO_TYPE_DOUBLE : VIDEO_TYPE_SINGLE;
                     wipestate = WIPESTATE_NONE;
@@ -2726,26 +2216,21 @@ void pd_end_frame(int wipe_start) {
     }
     I_VideoBuffer = render_frame_buffer;
     if (wipestate) list_buffer_limit -= 4096;
-    // we need to use the lower limit of this frame and the last since the final wipe frame may still be using the data
     uint8_t *this_time_limit = std::min(list_buffer_limit, last_list_buffer_limit);
     if (cached_flat0 != this_time_limit - 4096) {
-        // this should only happen coming in and out of wipe, so we trash all our flash slots
         cached_flat0 = this_time_limit - 4096;
         memset(cached_flat_picnum, -1, sizeof(cached_flat_picnum));
     }
-//    printf("CF0 %p ll %p ttl %p overall %p\n", cached_flat0, list_buffer_limit, this_time_limit, list_buffer + sizeof(list_buffer));
     last_list_buffer_limit = list_buffer_limit;
 
     int new_cache_flat_slots = 1 + ((int)(cached_flat0 - list_buffer - render_col_count * sizeof(pd_column))) / 4096;
     if (new_cache_flat_slots < 1) {
-        // flat 0 - list_buffer - render_col_count * 12 == 4096
         int render_col_limit = (cached_flat0 - list_buffer ) / sizeof(pd_column);
-//        printf("THIS IS A PROBLEM LIMIT TO %d cols\n", render_col_limit);
         new_cache_flat_slots = 1;
         uh_oh_discard_columns(render_col_limit);
     } else if (render_col_count == RENDER_COL_MAX) {
         static int foo;
-//        printf("OOPS MAXXED OUT %d\n", foo++);
+        (void)foo;
     }
     for(int i=cached_flat_slots; i<new_cache_flat_slots; i++) {
         cached_flat_picnum[i] = 0xff;
@@ -2753,7 +2238,6 @@ void pd_end_frame(int wipe_start) {
     cached_flat_slots = new_cache_flat_slots;
 
     if (showing_help) {
-        // bit hacky, but does the job (we don't want to draw anything at all when fully covered
         memset(column_heads, -1, sizeof(column_heads));
     } else {
         for (uint i = 0; i < count_of(not_fully_covered_cols); i++) {
@@ -2770,10 +2254,8 @@ void pd_end_frame(int wipe_start) {
             }
         }
     }
-    // render the visplane identifiers, freeing up the visplane columns (which we will use below)
     int16_t fr_list = predraw_visplanes();
 
-    // ... now we can be parallel
 #if !USE_CORE1_FOR_FLATS
     draw_visplanes(fr_list);
 #else
@@ -2787,13 +2269,20 @@ void pd_end_frame(int wipe_start) {
     draw_regular_columns(0);
 #if !DEMO1_ONLY
     if (gamestate == GS_FINALE && finalestage == F_STAGE_CAST && !wipestate) {
-        // note we do this before core0_done so core1 is still playing music
         int sprite_lump = F_CastSprite();
         draw_cast_sprite(sprite_lump);
     }
 #endif
     sem_release(&core0_done);
+    if (trace) {
+        printf("DBG: pef3 wait core1_done\n");
+        fflush(stdout);
+    }
     sem_acquire_blocking(&core1_done);
+    if (trace) {
+        printf("DBG: pef4 got core1_done\n");
+        fflush(stdout);
+    }
     draw_fuzz_columns();
     DEBUG_PINS_CLR(full_render, 1);
     NetUpdate();
@@ -2808,12 +2297,9 @@ void pd_end_frame(int wipe_start) {
         was_in_help = false;
         switch (gamestate) {
             case GS_LEVEL:
-//                if (!gametic)
-//                    break;
                 if (!wipestate) {
                     if (automapactive)
                         AM_Drawer();
-                    // goes into overlay set above
                     ST_Drawer(false, !pre_wipe_state);
                     sub_gamestate = 0;
                     next_video_type = VIDEO_TYPE_DOUBLE;
@@ -2823,18 +2309,14 @@ void pd_end_frame(int wipe_start) {
             case GS_INTERMISSION: {
                 static int16_t *wipe_yoffsets_raw;
                 if (!wipestate && post_wipecount < 2) {
-                    // todo we don't need to check wi_background_patch_num
                     if (post_wipecount == 1 && wi_background_patch_num) {
-                        // at this point the text should be drawn by overlay, so we must erease it from the background
                         draw_splash(wi_background_patch_num, 0, MAIN_VIEWHEIGHT, frame_buffer[render_frame_index]);
                         draw_splash(wi_background_patch_num, MAIN_VIEWHEIGHT, SCREENHEIGHT,
                                     frame_buffer[render_frame_index ^ 1] + (MAIN_VIEWHEIGHT - 32) * SCREENWIDTH);
                     }
                     post_wipecount++;
                 }
-                // todo we should draw static stuff except the numbers on the background above, which also would be we might need to refresh the first time here
                 if (pre_wipe_state) {
-                    // to framebuffer (otherwise it goes to the overlay)
                     V_BeginPatchList(vpatchlists->framebuffer);
                 }
                 if (!wipestate) WI_Drawer();
@@ -2850,7 +2332,6 @@ void pd_end_frame(int wipe_start) {
                     int scroll = SCREENWIDTH - F_BunnyScrollPos();
                     if (last_scroll > scroll) last_scroll = 0;
                     if (scroll > last_scroll) {
-                        // i think using the list buffer here as scratch space is fine ... you'll get a garbage column if you start a new game half way thru the scroll!! i don't think i care!
                         next_video_scroll = list_buffer + SCREENHEIGHT * render_frame_index;
                         int patch_num = W_GetNumForName("PFUB2");
                         if (scroll != SCREENWIDTH) {
@@ -2868,12 +2349,9 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case GS_DEMOSCREEN: {
-                //assert(num_framedrawables == 0);
                 if (!wipestate) {
                     static bool warmup_done;
                     if (!warmup_done) {
-                        // hack alert: we draw the status bar (to be immediately overdrawn) as a first thing so that we don't have a cold cache
-                        // when we draw it in the middle of the first wipe where it causes a cache fight with the video_newhope scanline stuff
                         draw_stbar_on_framebuffer(render_frame_index, false);
                         warmup_done = true;
                     }
@@ -2908,23 +2386,17 @@ void pd_end_frame(int wipe_start) {
         }
         if (name) {
             if (last_name != name) {
-                sub_gamestate = 0; // redraw
+                sub_gamestate = 0;
                 last_name = name;
             }
             int pnum = W_GetNumForName(name);
             maybe_draw_single_screen(pnum);
         }
     }
-//    ST_FpsDrawer(render_col_count);
-//    ST_FpsDrawer(cached_flat_slots);
     ST_FpsDrawer(-1);
 
-    // todo this might not be right
-    // advance demo is set on the last frame of a demo, pre_wipe_state is set for last frame of gameplay in other state changes (by g_game)
-    // inhelpscreens has skull which is in an iconvenient place
     bool render_menu_etc_to_fb = !advancedemo && !pre_wipe_state && next_video_type == VIDEO_TYPE_DOUBLE && !inhelpscreens;
     if (render_menu_etc_to_fb) {
-        // render menu/hu to framebuffer (otherwise it goes to the overlay)
         V_BeginPatchList(vpatchlists->framebuffer);
     }
 
@@ -2933,13 +2405,12 @@ void pd_end_frame(int wipe_start) {
     }
 #if !DEMO1_ONLY
     if (gamestate == GS_FINALE && finalestage == F_STAGE_CAST && !wipestate) {
-        F_CastDrawer(); // just draw the text
+        F_CastDrawer();
     }
 #endif
     M_Drawer();
 
     if (render_menu_etc_to_fb) {
-        // render menu/hu to framebuffer
         V_RestoreBuffer();
         V_DrawPatchList(vpatchlists->framebuffer);
     }
@@ -2955,16 +2426,22 @@ void pd_end_frame(int wipe_start) {
         next_video_scroll = nullptr;
     }
 #endif
-#if 0 && !PICO_ON_DEVICE
-    printf("GS %d vt %d fi %d\n", gamestate, next_video_type, next_frame_index);
-#endif
     sem_release(&render_frame_ready);
+    if (trace) {
+        printf("DBG: pef5 done\n");
+        fflush(stdout);
+        pef_dbg++;
+    }
     DEBUG_PINS_CLR(start_end, 2);
 }
 
 void pd_core1_loop() {
+    static uint8_t c1_dbg = 0;
+    bool c1_trace = (c1_dbg < 3);
 #if PICO_ON_DEVICE
+    if (c1_trace) { printf("DBG: c1_1 wake\n"); fflush(stdout); }
     sem_acquire_blocking(&core1_wake);
+    if (c1_trace) { printf("DBG: c1_2 flats\n"); fflush(stdout); }
 #if USE_CORE1_FOR_FLATS
     while (!sem_acquire_timeout_ms(&core1_do_flats, 1)) {
         SafeUpdateSound();
@@ -2973,17 +2450,20 @@ void pd_core1_loop() {
     draw_visplanes(core1_fr_list);
     interp_in_use = false;
 #if USE_CORE1_FOR_REGULAR
+    if (c1_trace) { printf("DBG: c1_3 reg1\n"); fflush(stdout); }
     while (!sem_acquire_timeout_ms(&core1_do_regular, 1)) {
         SafeUpdateSound();
     }
     draw_regular_columns(1);
 #endif
 #endif
+    if (c1_trace) { printf("DBG: c1_4 c0_done\n"); fflush(stdout); }
     while (!sem_acquire_timeout_ms(&core0_done, 1)) {
         SafeUpdateSound();
     }
 #endif
     sem_release(&core1_done);
+    if (c1_trace) { printf("DBG: c1_5 done\n"); fflush(stdout); c1_dbg++; }
 }
 
 #if PICO_ON_DEVICE
@@ -2998,13 +2478,11 @@ void pd_start_save_pause(void) {
     }
     sem_acquire_blocking(&display_frame_freed);
     old_video_type = next_video_type;
-    // this should be the case
     if (old_video_type == VIDEO_TYPE_DOUBLE) {
         draw_stbar_on_framebuffer(render_frame_index ^ 1, false);
     }
     next_video_type = VIDEO_TYPE_SAVING;
     sem_release(&render_frame_ready);
-    // need to be sure we've picked up the change
     while (!sem_available(&display_frame_freed)) {
         I_UpdateSound();
     }
@@ -3035,10 +2513,6 @@ uint8_t *pd_get_work_area(uint32_t *size) {
 
 #if !DEMO1_ONLY
 void draw_cast_sprite(int sprite_lump) {
-    // drawing the sprites here is somewhat painful... f_finale uses V_DrawPatch but in Pico Doom we
-    // vpatches are different from patches. the simplest thing for us to do (to avoid duplicating
-    // decompressing code) is to pass the sprite similarly to the regular game, giving us some columns
-    // to draw via draw_patch_columns
     boolean flip;
     if (sprite_lump < 0) {
         sprite_lump = -1 - sprite_lump;
@@ -3049,11 +2523,7 @@ void draw_cast_sprite(int sprite_lump) {
     vissprite_t avis;
     vissprite_t *vis = &avis;
     vis->mobjflags = 0;
-    // note that f_finale uses patch offsets (which we do not store), however the sprite offsets seem to be the same (or not noticeably different)
-    // save for a different y offset
 
-    // fortunately and entirely coincidentally the maximum height we need is EXACTLY 168-32 (which is how much offscreen buffer we have left)
-    // 145 puts the bottom of the graphics at the bottom of that
     int ypos = (145 << FRACBITS) - sprite_topoffset(sprite_lump);
     vis->texturemid = ((SCREENHEIGHT / 2) << FRACBITS) + FRACUNIT / 2 - ypos;
     vis->x1 = SCREENWIDTH / 2 - (sprite_offset(sprite_lump) >> FRACBITS);
@@ -3068,17 +2538,13 @@ void draw_cast_sprite(int sprite_lump) {
         vis->startfrac = 0;
     }
 
-//    if (vis->x1 > x1)
-//        vis->startfrac += vis->xiscale * (vis->x1 - x1);
-
     vis->patch = sprite_lump;
     vis->colormap = 0;
 
     pd_flag |= 2;
-    R_DrawVisSprite(vis, 0, 0); // vis->x1, vis->x2); the params are ignored
+    R_DrawVisSprite(vis, 0, 0);
     pd_flag &= ~2;
 
-    // sort into correct lists
     uint8_t buffer[WHD_PATCH_MAX_WIDTH * 3];
     int16_t head = -1;
     const int height = MAIN_VIEWHEIGHT - 32;
@@ -3087,30 +2553,20 @@ void draw_cast_sprite(int sprite_lump) {
         while (i >= 0) {
             auto &c = render_cols[i];
             int16_t fd_next = head;
-            // link is index with top bit set if x >= 256... note -1 would conflict with i == 0x7fff, x>=256
-            // which we don't care about because i would never be that high
             head = (x >> 8) ? (i | 0x8000) : i;
-            // loop over old list
             i = c.next;
-            // replace fd_num with 8 low bits of x
             c.x = x;
-            if (c.yh>167-32) c.yh = 167-32; // may as well clip
-            // and link remainder of old chain
+            if (c.yh>167-32) c.yh = 167-32;
             c.next = fd_next;
         }
     }
-    // to save having a new overlay mode, we'll render to an off screen buffer and attempt to copy this avoiding the scanline (or not - perhaps we don't really care)
     render_frame_buffer = frame_buffer[render_frame_index ^ 1];
-    const int top = 41; // window top -> top + height is the window we care about
-    // draw the bit of the background we need
+    const int top = 41;
     draw_splash(W_GetNumForName("BOSSBACK"), top, top + height, render_frame_buffer);
-    // draw the stuff over the top
     draw_patch_columns(firstspritelump+sprite_lump, head, (int16_t *) buffer, buffer + WHD_PATCH_MAX_WIDTH * 2, 0);
 
-    // now blit to the screen (could have waited for a vsync here but i don't see any flickering)
-    static_assert(top + height > MAIN_VIEWHEIGHT, ""); // just to check we need to split this copy into two bits
+    static_assert(top + height > MAIN_VIEWHEIGHT, "");
     memcpy(frame_buffer[render_frame_index] + top * SCREENWIDTH, render_frame_buffer, (MAIN_VIEWHEIGHT - top) * SCREENWIDTH);
-    // bottom bit goes on the last 32 pixels of the other buffer
     memcpy(render_frame_buffer + (MAIN_VIEWHEIGHT-32) * SCREENWIDTH, render_frame_buffer + (MAIN_VIEWHEIGHT - top) * SCREENWIDTH, (top + height - MAIN_VIEWHEIGHT) * SCREENWIDTH);
 }
 #endif
