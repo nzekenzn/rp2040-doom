@@ -114,6 +114,7 @@ void I_SetPaletteNum(int doompalette)
 
 void I_FinishUpdate(void)
 {
+    static uint8_t fu_dbg = 0;
     if (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -124,6 +125,17 @@ void I_FinishUpdate(void)
         if (sem_available(&display_frame_freed) == 0) {
             sem_release(&display_frame_freed);
         }
+        if (fu_dbg < 4) {
+            printf("DBG: fu got_ready freed=%d\n", (int)sem_available(&display_frame_freed));
+            fflush(stdout);
+            fu_dbg++;
+        }
+    } else if (fu_dbg < 4) {
+        printf("DBG: fu no_ready freed=%d ready=%d\n",
+               (int)sem_available(&display_frame_freed),
+               (int)sem_available(&render_frame_ready));
+        fflush(stdout);
+        fu_dbg++;
     }
 }
 
@@ -195,7 +207,13 @@ static void update_palette_if_needed(void)
 
 static void render_st7789_frame(void)
 {
+    static uint8_t st_dbg = 0;
     bool got_new = sem_try_acquire(&render_frame_ready);
+    if (st_dbg < 4) {
+        printf("DBG: st enter got=%d idx=%d freed=%d\n",
+               (int)got_new, (int)display_frame_index, (int)sem_available(&display_frame_freed));
+        fflush(stdout);
+    }
     if (got_new) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -248,6 +266,11 @@ static void render_st7789_frame(void)
 
     if (got_new && sem_available(&display_frame_freed) == 0) {
         sem_release(&display_frame_freed);
+    }
+    if (st_dbg < 4) {
+        printf("DBG: st exit freed=%d\n", (int)sem_available(&display_frame_freed));
+        fflush(stdout);
+        st_dbg++;
     }
 }
 
