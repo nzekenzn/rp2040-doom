@@ -114,15 +114,16 @@ void I_SetPaletteNum(int doompalette)
 
 void I_FinishUpdate(void)
 {
-    if (sem_available(&render_frame_ready)) {
-        sem_acquire_blocking(&render_frame_ready);
+    if (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
         display_overlay_index = next_overlay_index;
 #if !DEMO1_ONLY
         video_scroll = next_video_scroll;
 #endif
-        sem_release(&display_frame_freed);
+        if (sem_available(&display_frame_freed) == 0) {
+            sem_release(&display_frame_freed);
+        }
     }
 }
 
@@ -194,15 +195,14 @@ static void update_palette_if_needed(void)
 
 static void render_st7789_frame(void)
 {
-    if (sem_available(&render_frame_ready)) {
-        sem_acquire_blocking(&render_frame_ready);
+    bool got_new = sem_try_acquire(&render_frame_ready);
+    if (got_new) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
         display_overlay_index = next_overlay_index;
 #if !DEMO1_ONLY
         video_scroll = next_video_scroll;
 #endif
-        sem_release(&display_frame_freed);
     }
 
     update_palette_if_needed();
@@ -229,6 +229,25 @@ static void render_st7789_frame(void)
             line_be[x] = 0;
         }
         st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
+    }
+
+    int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
+    if (st_h > 0 && MAIN_VIEWHEIGHT + st_h <= ST7789_HEIGHT) {
+        const uint8_t *st_src = frame_buffer[idx ^ 1u] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
+        for (int row = 0; row < st_h; row++) {
+            const uint8_t *src = st_src + row * SCREENWIDTH;
+            for (int x = 0; x < max_x; x++) {
+                line_be[x] = palette_be[src[x]];
+            }
+            for (int x = max_x; x < ST7789_WIDTH; x++) {
+                line_be[x] = 0;
+            }
+            st7789_draw_rgb565_region(0, MAIN_VIEWHEIGHT + row, ST7789_WIDTH, 1, line_be);
+        }
+    }
+
+    if (got_new && sem_available(&display_frame_freed) == 0) {
+        sem_release(&display_frame_freed);
     }
 }
 
