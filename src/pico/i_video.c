@@ -218,49 +218,40 @@ static void render_st7789_frame(void)
     update_palette_if_needed();
 
     uint8_t idx = display_frame_index & 1u;
-    const uint8_t *fb0 = frame_buffer[idx];
-
-    int max_y = MAIN_VIEWHEIGHT;
-    if (max_y > ST7789_HEIGHT) {
-        max_y = ST7789_HEIGHT;
-    }
+    const uint8_t *fb_view = frame_buffer[idx];
+    const uint8_t *fb_st = frame_buffer[idx ^ 1u];
+    int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
 
     int max_x = SCREENWIDTH;
     if (max_x > ST7789_WIDTH) {
         max_x = ST7789_WIDTH;
     }
 
-    for (int y = 0; y < max_y; y++) {
-        const uint8_t *src = fb0 + y * SCREENWIDTH;
+    for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
+        int sy = (dy * SCREENHEIGHT) / ST7789_HEIGHT;
+        if (sy >= SCREENHEIGHT) {
+            sy = SCREENHEIGHT - 1;
+        }
+
+        const uint8_t *src;
+        if (sy < MAIN_VIEWHEIGHT || st_h <= 0) {
+            int clamped_y = (sy < MAIN_VIEWHEIGHT) ? sy : (MAIN_VIEWHEIGHT - 1);
+            src = fb_view + clamped_y * SCREENWIDTH;
+        } else {
+            int st_row = sy - MAIN_VIEWHEIGHT;
+            if (st_row >= st_h) {
+                st_row = st_h - 1;
+            }
+            src = fb_st + (MAIN_VIEWHEIGHT - st_h + st_row) * SCREENWIDTH;
+        }
+
         for (int x = 0; x < max_x; x++) {
             line_be[x] = palette_be[src[x]];
         }
         for (int x = max_x; x < ST7789_WIDTH; x++) {
             line_be[x] = 0;
         }
-        st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
-    }
-
-    int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
-    int used_bottom = max_y;
-    if (st_h > 0 && max_y + st_h <= ST7789_HEIGHT) {
-        const uint8_t *st_src = frame_buffer[idx ^ 1u] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
-        for (int row = 0; row < st_h; row++) {
-            const uint8_t *src = st_src + row * SCREENWIDTH;
-            for (int x = 0; x < max_x; x++) {
-                line_be[x] = palette_be[src[x]];
-            }
-            for (int x = max_x; x < ST7789_WIDTH; x++) {
-                line_be[x] = 0;
-            }
-            st7789_draw_rgb565_region(0, max_y + row, ST7789_WIDTH, 1, line_be);
-        }
-        used_bottom = max_y + st_h;
-    }
-
-    memset(line_be, 0, sizeof(line_be));
-    for (int y = used_bottom; y < ST7789_HEIGHT; y++) {
-        st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
+        st7789_draw_rgb565_region(0, dy, ST7789_WIDTH, 1, line_be);
     }
 
     if (got_new && sem_available(&display_frame_freed) == 0) {
