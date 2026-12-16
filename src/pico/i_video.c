@@ -18,12 +18,9 @@
 //
 
 #if PICODOOM_RENDER_NEWHOPE
-#include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include <doom/r_data.h>
-#include <doom/doomstat.h>
-#include <doom/am_map.h>
 #include "doom/f_wipe.h"
 #include "pico.h"
 
@@ -116,39 +113,8 @@ void I_SetPaletteNum(int doompalette)
     next_pal = (int8_t)doompalette;
 }
 
-static void log_video_snapshot(const char *tag)
-{
-    if (!vpatchlists) {
-        printf("DBG: %s vpatchlists=NULL gs=%d am=%d\n", tag, (int)gamestate, (int)automapactive);
-        fflush(stdout);
-        return;
-    }
-    printf("DBG: %s gs=%d am=%d nvt=%d dvt=%d ws=%d wmin=%d nfi=%d dfi=%d noi=%d doi=%d fb_max=%d ov0_max=%d ov1_max=%d stbar=%p\n",
-           tag,
-           (int)gamestate,
-           (int)automapactive,
-           (int)next_video_type,
-           (int)display_video_type,
-           (int)wipestate,
-           (int)wipe_min,
-           (int)next_frame_index,
-           (int)display_frame_index,
-           (int)next_overlay_index,
-           (int)display_overlay_index,
-           (int)vpatchlists->framebuffer->header.max,
-           (int)vpatchlists->overlays[0]->header.max,
-           (int)vpatchlists->overlays[1]->header.max,
-           (const void *)stbar);
-    fflush(stdout);
-}
-
 void I_FinishUpdate(void)
 {
-    static uint8_t fu_snap_cnt = 0;
-    if (fu_snap_cnt < 4) {
-        log_video_snapshot("fu");
-        fu_snap_cnt++;
-    }
     if (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -279,19 +245,6 @@ static void render_st7789_frame(void)
     int used_bottom = max_y;
     if (st_h > 0 && max_y + st_h <= ST7789_HEIGHT) {
         const uint8_t *st_src = frame_buffer[idx ^ 1u] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
-        static bool stbar_logged = false;
-        if (!stbar_logged && got_new) {
-            int nz0 = 0, nz1 = 0;
-            const uint8_t *p0 = frame_buffer[0] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
-            const uint8_t *p1 = frame_buffer[1] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
-            for (int k = 0; k < st_h * SCREENWIDTH; k++) {
-                if (p0[k]) nz0++;
-                if (p1[k]) nz1++;
-            }
-            printf("DBG: stbar st_h=%d idx=%d nz0=%d nz1=%d\n", st_h, (int)idx, nz0, nz1);
-            log_video_snapshot("st");
-            stbar_logged = true;
-        }
         for (int row = 0; row < st_h; row++) {
             const uint8_t *src = st_src + row * SCREENWIDTH;
             for (int x = 0; x < max_x; x++) {
