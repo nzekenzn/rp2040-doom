@@ -14,7 +14,7 @@
 // GNU General Public License for more details.
 //
 // DESCRIPTION:
-//	DOOM graphics stuff for Pico (ST7789 320x240 SPI).
+//	DOOM graphics stuff for Pico (ST7789 SPI).
 //
 
 #if PICODOOM_RENDER_NEWHOPE
@@ -198,7 +198,7 @@ static void render_st7789_frame(void)
 {
     bool got_new = sem_try_acquire(&render_frame_ready);
     if (!got_new) {
-        for (int attempt = 0; attempt < 5; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             if (sem_acquire_timeout_ms(&render_frame_ready, 1)) {
                 got_new = true;
                 break;
@@ -217,20 +217,29 @@ static void render_st7789_frame(void)
 
     update_palette_if_needed();
 
-    uint8_t idx = display_frame_index & 1u;
-    const uint8_t *fb = frame_buffer[idx];
-
     int max_x = SCREENWIDTH;
     if (max_x > ST7789_WIDTH) {
         max_x = ST7789_WIDTH;
     }
 
     for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
-        int sy = (dy * MAIN_VIEWHEIGHT) / ST7789_HEIGHT;
-        if (sy >= MAIN_VIEWHEIGHT) {
-            sy = MAIN_VIEWHEIGHT - 1;
+        int sy = (dy * SCREENHEIGHT) / ST7789_HEIGHT;
+        if (sy >= SCREENHEIGHT) {
+            sy = SCREENHEIGHT - 1;
         }
-        const uint8_t *src = fb + sy * SCREENWIDTH;
+
+        const uint8_t *src;
+        if (sy < MAIN_VIEWHEIGHT) {
+            src = frame_buffer[display_frame_index & 1u] + sy * SCREENWIDTH;
+        } else {
+            int bottom_row = sy - MAIN_VIEWHEIGHT;
+            int max_bottom_row = MAIN_VIEWHEIGHT - 32 - 1;
+            if (bottom_row > max_bottom_row) {
+                bottom_row = max_bottom_row;
+            }
+            src = frame_buffer[(display_frame_index & 1u) ^ 1u] +
+                  (MAIN_VIEWHEIGHT - 32 + bottom_row) * SCREENWIDTH;
+        }
 
         for (int x = 0; x < max_x; x++) {
             line_be[x] = palette_be[src[x]];
