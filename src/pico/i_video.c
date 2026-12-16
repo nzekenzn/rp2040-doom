@@ -189,8 +189,7 @@ static void update_palette_if_needed(void)
 
 static void render_st7789_frame(void)
 {
-    bool got_new = sem_try_acquire(&render_frame_ready);
-    if (got_new) {
+    while (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
         display_overlay_index = next_overlay_index;
@@ -206,27 +205,17 @@ static void render_st7789_frame(void)
         max_x = ST7789_WIDTH;
     }
 
+    const uint8_t *buf = frame_buffer[display_frame_index & 1u];
+
     for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
-        int sy = (dy * SCREENHEIGHT) / ST7789_HEIGHT;
-        if (sy >= SCREENHEIGHT) {
-            sy = SCREENHEIGHT - 1;
+        int src_y = (dy * MAIN_VIEWHEIGHT) / ST7789_HEIGHT;
+        if (src_y < 0) {
+            src_y = 0;
+        } else if (src_y >= MAIN_VIEWHEIGHT) {
+            src_y = MAIN_VIEWHEIGHT - 1;
         }
 
-        const uint8_t *src;
-        if (gamestate == GS_LEVEL) {
-            int row = sy;
-            if (row >= MAIN_VIEWHEIGHT) {
-                row = MAIN_VIEWHEIGHT - 1;
-            }
-            src = frame_buffer[display_frame_index & 1u] + row * SCREENWIDTH;
-        } else if (sy < MAIN_VIEWHEIGHT) {
-            src = frame_buffer[display_frame_index & 1u] + sy * SCREENWIDTH;
-        } else {
-            int row = MAIN_VIEWHEIGHT - 32 + (sy - MAIN_VIEWHEIGHT);
-            if (row < 0) row = 0;
-            if (row >= MAIN_VIEWHEIGHT) row = MAIN_VIEWHEIGHT - 1;
-            src = frame_buffer[(display_frame_index & 1u) ^ 1u] + row * SCREENWIDTH;
-        }
+        const uint8_t *src = buf + src_y * SCREENWIDTH;
 
         for (int x = 0; x < max_x; x++) {
             line_be[x] = palette_be[src[x]];
@@ -237,7 +226,7 @@ static void render_st7789_frame(void)
         st7789_draw_rgb565_region(0, dy, ST7789_WIDTH, 1, line_be);
     }
 
-    if (sem_available(&display_frame_freed) == 0) {
+    while (sem_available(&display_frame_freed) < 2) {
         sem_release(&display_frame_freed);
     }
 }
@@ -261,7 +250,7 @@ void I_InitGraphics(void)
 
     stbar = resolve_vpatch_handle(VPATCH_STBAR);
     sem_init(&render_frame_ready, 0, 2);
-    sem_init(&display_frame_freed, 1, 2);
+    sem_init(&display_frame_freed, 2, 2);
     sem_init(&core1_launch, 0, 1);
     pd_init();
     multicore_launch_core1(core1);
