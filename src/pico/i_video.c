@@ -53,8 +53,6 @@
 #include "st7789.h"
 
 extern void I_UpdateSound(void);
-extern wipestate_t wipestate;
-extern vpatchlists_t *vpatchlists;
 
 static const patch_t *stbar;
 
@@ -125,7 +123,7 @@ static void log_video_snapshot(const char *tag)
         fflush(stdout);
         return;
     }
-    printf("DBG: %s gs=%d am=%d nvt=%d dvt=%d ws=%d wmin=%d nfi=%d dfi=%d noi=%d doi=%d fb=%d ov0=%d ov1=%d stbar=%p\n",
+    printf("DBG: %s gs=%d am=%d nvt=%d dvt=%d ws=%d wmin=%d nfi=%d dfi=%d noi=%d doi=%d fb_max=%d ov0_max=%d ov1_max=%d stbar=%p\n",
            tag,
            (int)gamestate,
            (int)automapactive,
@@ -137,9 +135,9 @@ static void log_video_snapshot(const char *tag)
            (int)display_frame_index,
            (int)next_overlay_index,
            (int)display_overlay_index,
-           (int)vpatchlists->framebuffer->header.count,
-           (int)vpatchlists->overlays[0]->header.count,
-           (int)vpatchlists->overlays[1]->header.count,
+           (int)vpatchlists->framebuffer->header.max,
+           (int)vpatchlists->overlays[0]->header.max,
+           (int)vpatchlists->overlays[1]->header.max,
            (const void *)stbar);
     fflush(stdout);
 }
