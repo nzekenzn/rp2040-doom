@@ -22,6 +22,8 @@
 #include <string.h>
 #include <limits.h>
 #include <doom/r_data.h>
+#include <doom/doomstat.h>
+#include <doom/am_map.h>
 #include "doom/f_wipe.h"
 #include "pico.h"
 
@@ -51,6 +53,8 @@
 #include "st7789.h"
 
 extern void I_UpdateSound(void);
+extern wipestate_t wipestate;
+extern vpatchlists_t *vpatchlists;
 
 static const patch_t *stbar;
 
@@ -114,8 +118,39 @@ void I_SetPaletteNum(int doompalette)
     next_pal = (int8_t)doompalette;
 }
 
+static void log_video_snapshot(const char *tag)
+{
+    if (!vpatchlists) {
+        printf("DBG: %s vpatchlists=NULL gs=%d am=%d\n", tag, (int)gamestate, (int)automapactive);
+        fflush(stdout);
+        return;
+    }
+    printf("DBG: %s gs=%d am=%d nvt=%d dvt=%d ws=%d wmin=%d nfi=%d dfi=%d noi=%d doi=%d fb=%d ov0=%d ov1=%d stbar=%p\n",
+           tag,
+           (int)gamestate,
+           (int)automapactive,
+           (int)next_video_type,
+           (int)display_video_type,
+           (int)wipestate,
+           (int)wipe_min,
+           (int)next_frame_index,
+           (int)display_frame_index,
+           (int)next_overlay_index,
+           (int)display_overlay_index,
+           (int)vpatchlists->framebuffer->header.count,
+           (int)vpatchlists->overlays[0]->header.count,
+           (int)vpatchlists->overlays[1]->header.count,
+           (const void *)stbar);
+    fflush(stdout);
+}
+
 void I_FinishUpdate(void)
 {
+    static uint8_t fu_snap_cnt = 0;
+    if (fu_snap_cnt < 4) {
+        log_video_snapshot("fu");
+        fu_snap_cnt++;
+    }
     if (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -256,7 +291,7 @@ static void render_st7789_frame(void)
                 if (p1[k]) nz1++;
             }
             printf("DBG: stbar st_h=%d idx=%d nz0=%d nz1=%d\n", st_h, (int)idx, nz0, nz1);
-            fflush(stdout);
+            log_video_snapshot("st");
             stbar_logged = true;
         }
         for (int row = 0; row < st_h; row++) {
