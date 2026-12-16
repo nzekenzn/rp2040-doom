@@ -246,6 +246,19 @@ static void render_st7789_frame(void)
     int used_bottom = max_y;
     if (st_h > 0 && max_y + st_h <= ST7789_HEIGHT) {
         const uint8_t *st_src = frame_buffer[idx ^ 1u] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
+        static bool stbar_logged = false;
+        if (!stbar_logged && got_new) {
+            int nz0 = 0, nz1 = 0;
+            const uint8_t *p0 = frame_buffer[0] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
+            const uint8_t *p1 = frame_buffer[1] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
+            for (int k = 0; k < st_h * SCREENWIDTH; k++) {
+                if (p0[k]) nz0++;
+                if (p1[k]) nz1++;
+            }
+            printf("DBG: stbar st_h=%d idx=%d nz0=%d nz1=%d\n", st_h, (int)idx, nz0, nz1);
+            fflush(stdout);
+            stbar_logged = true;
+        }
         for (int row = 0; row < st_h; row++) {
             const uint8_t *src = st_src + row * SCREENWIDTH;
             for (int x = 0; x < max_x; x++) {
