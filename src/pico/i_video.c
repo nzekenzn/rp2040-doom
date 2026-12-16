@@ -22,6 +22,7 @@
 #include <limits.h>
 #include <doom/r_data.h>
 #include "doom/f_wipe.h"
+#include "doom/doomstat.h"
 #include "pico.h"
 
 #include "config.h"
@@ -212,7 +213,13 @@ static void render_st7789_frame(void)
         }
 
         const uint8_t *src;
-        if (sy < MAIN_VIEWHEIGHT) {
+        if (gamestate == GS_LEVEL) {
+            int row = sy;
+            if (row >= MAIN_VIEWHEIGHT) {
+                row = MAIN_VIEWHEIGHT - 1;
+            }
+            src = frame_buffer[display_frame_index & 1u] + row * SCREENWIDTH;
+        } else if (sy < MAIN_VIEWHEIGHT) {
             src = frame_buffer[display_frame_index & 1u] + sy * SCREENWIDTH;
         } else {
             int row = MAIN_VIEWHEIGHT - 32 + (sy - MAIN_VIEWHEIGHT);
