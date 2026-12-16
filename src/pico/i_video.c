@@ -18,6 +18,7 @@
 //
 
 #if PICODOOM_RENDER_NEWHOPE
+#include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include <doom/r_data.h>
@@ -194,6 +195,13 @@ static void update_palette_if_needed(void)
     }
 }
 
+static void trace_fb_rows(uint8_t idx)
+{
+    static uint8_t log_cnt = 0;
+    if (!got_new_trace) return;
+    (void)0;
+}
+
 static void render_st7789_frame(void)
 {
     bool got_new = sem_try_acquire(&render_frame_ready);
@@ -221,6 +229,26 @@ static void render_st7789_frame(void)
     const uint8_t *fb_view = frame_buffer[idx];
     const uint8_t *fb_st = frame_buffer[idx ^ 1u];
     int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
+
+    static uint8_t fb_dbg_cnt = 0;
+    if (got_new && fb_dbg_cnt < 3) {
+        int first_nz = -1;
+        int last_nz = -1;
+        for (int y = 0; y < MAIN_VIEWHEIGHT; y++) {
+            const uint8_t *row = fb_view + y * SCREENWIDTH;
+            for (int x = 0; x < SCREENWIDTH; x++) {
+                if (row[x] != 0) {
+                    if (first_nz < 0) first_nz = y;
+                    last_nz = y;
+                    break;
+                }
+            }
+        }
+        printf("DBG: fb idx=%u first_nz=%d last_nz=%d viewh=%d\n",
+               (unsigned)idx, first_nz, last_nz, MAIN_VIEWHEIGHT);
+        fflush(stdout);
+        fb_dbg_cnt++;
+    }
 
     int max_x = SCREENWIDTH;
     if (max_x > ST7789_WIDTH) {
