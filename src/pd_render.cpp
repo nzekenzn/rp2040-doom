@@ -101,6 +101,7 @@ static uint8_t post_wipecount;
 static uint32_t dbg_add_col_calls;
 static uint32_t dbg_add_plane_calls;
 static uint32_t dbg_wipe_skip3_ticks;
+static volatile uint32_t dbg_stage_marker;
 
 // todo these are only needed temporarily, so stack or "tmp buffer"
 static uint16_t flat_decoder_buf[WHD_FLAT_DECODER_MAX_SIZE];
@@ -368,7 +369,6 @@ static void dump_column(int x, const char *prefix) {
 
 #endif
 
-// new_index can be a (non overlapping) linked list (in ascending y order)
 static void push_down_x_guts(int x, int16_t new_index) {
     int16_t *prev_existing_ptr = &column_heads[x];
     int16_t existing_index = *prev_existing_ptr;
@@ -624,6 +624,7 @@ static void push_down_x(int x, int new_index) {
 
 void pd_begin_frame() {
     DEBUG_PINS_SET(start_end, 1);
+    dbg_stage_marker = 1;
     render_frame_buffer = nullptr;
     sem_release(&core1_wake);
 
@@ -2079,14 +2080,22 @@ static void uh_oh_discard_columns(int render_col_limit) {
 
 void pd_end_frame(int wipe_start) {
     DEBUG_PINS_SET(start_end, 2);
+    dbg_stage_marker = 10;
 #if !PICO_ON_DEVICE
 #endif
     reclip_fuzz_columns();
 #if PICO_ON_DEVICE
+    uint32_t wait_df_ticks = 0;
     while (!sem_available(&display_frame_freed)) {
+        dbg_stage_marker = 11;
         I_UpdateSound();
+        if ((++wait_df_ticks % 200000u) == 0u) {
+            printf("HANG: wait display_frame_freed pd=%d\n", pd_frame);
+            fflush(stdout);
+        }
     }
 #endif
+    dbg_stage_marker = 12;
     sem_acquire_blocking(&display_frame_freed);
     bool showing_help = inhelpscreens;
     static boolean was_in_help;
@@ -2245,6 +2254,7 @@ void pd_end_frame(int wipe_start) {
             }
         }
     }
+    dbg_stage_marker = 13;
     int16_t fr_list = predraw_visplanes();
 
 #if !USE_CORE1_FOR_FLATS
@@ -2264,8 +2274,16 @@ void pd_end_frame(int wipe_start) {
         draw_cast_sprite(sprite_lump);
     }
 #endif
+    dbg_stage_marker = 14;
     sem_release(&core0_done);
-    sem_acquire_blocking(&core1_done);
+    uint32_t wait_c1_ticks = 0;
+    while (!sem_try_acquire(&core1_done)) {
+        if ((++wait_c1_ticks % 200000u) == 0u) {
+            printf("HANG: wait core1_done pd=%d stg=%lu\n", pd_frame, (unsigned long)dbg_stage_marker);
+            fflush(stdout);
+        }
+    }
+    dbg_stage_marker = 15;
     draw_fuzz_columns();
     DEBUG_PINS_CLR(full_render, 1);
     NetUpdate();
@@ -2409,30 +2427,38 @@ void pd_end_frame(int wipe_start) {
         next_video_scroll = nullptr;
     }
 #endif
+    dbg_stage_marker = 16;
     sem_release(&render_frame_ready);
     DEBUG_PINS_CLR(start_end, 2);
 }
 
 void pd_core1_loop() {
 #if PICO_ON_DEVICE
+    dbg_stage_marker = 20;
     sem_acquire_blocking(&core1_wake);
+    dbg_stage_marker = 21;
 #if USE_CORE1_FOR_FLATS
     while (!sem_acquire_timeout_ms(&core1_do_flats, 1)) {
         SafeUpdateSound();
     }
+    dbg_stage_marker = 22;
     interp_in_use = true;
     draw_visplanes(core1_fr_list);
     interp_in_use = false;
+    dbg_stage_marker = 23;
 #if USE_CORE1_FOR_REGULAR
     while (!sem_acquire_timeout_ms(&core1_do_regular, 1)) {
         SafeUpdateSound();
     }
+    dbg_stage_marker = 24;
     draw_regular_columns(1);
+    dbg_stage_marker = 25;
 #endif
 #endif
     while (!sem_acquire_timeout_ms(&core0_done, 1)) {
         SafeUpdateSound();
     }
+    dbg_stage_marker = 26;
 #endif
     sem_release(&core1_done);
 }
