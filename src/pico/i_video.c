@@ -195,13 +195,6 @@ static void update_palette_if_needed(void)
     }
 }
 
-static void trace_fb_rows(uint8_t idx)
-{
-    static uint8_t log_cnt = 0;
-    if (!got_new_trace) return;
-    (void)0;
-}
-
 static void render_st7789_frame(void)
 {
     bool got_new = sem_try_acquire(&render_frame_ready);
