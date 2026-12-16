@@ -1629,7 +1629,7 @@ void D_DoomMain (void)
     }
 #endif
 
-#if !DOOM_TINY
+#if !DO_TINY
     if (startloadgame >= 0)
     {
         M_StringCopy(file, P_SaveGameFile(startloadgame), sizeof(file));
@@ -1654,7 +1654,10 @@ void D_DoomMain (void)
 	}
     }
 
-    I_InputInit();
+    {
+        extern void I_InputInit(void);
+        I_InputInit();
+    }
 
     printf("DBG: before D_DoomLoop\n");
     fflush(stdout);
