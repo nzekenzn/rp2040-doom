@@ -218,23 +218,7 @@ static void render_st7789_frame(void)
     update_palette_if_needed();
 
     uint8_t idx = display_frame_index & 1u;
-    const uint8_t *fb_view = frame_buffer[idx];
-    const uint8_t *fb_st = frame_buffer[idx ^ 1u];
-
-    int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
-    if (st_h < 0) {
-        st_h = 0;
-    }
-
-    int view_h = MAIN_VIEWHEIGHT - st_h;
-    if (view_h < 1) {
-        view_h = MAIN_VIEWHEIGHT;
-    }
-
-    int st_disp_h = (st_h > 0) ? ((st_h * ST7789_HEIGHT) / SCREENHEIGHT) : 0;
-    if (st_disp_h < 0) st_disp_h = 0;
-    if (st_disp_h >= ST7789_HEIGHT) st_disp_h = ST7789_HEIGHT - 1;
-    int view_disp_h = ST7789_HEIGHT - st_disp_h;
+    const uint8_t *fb = frame_buffer[idx];
 
     int max_x = SCREENWIDTH;
     if (max_x > ST7789_WIDTH) {
@@ -242,21 +226,11 @@ static void render_st7789_frame(void)
     }
 
     for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
-        const uint8_t *src;
-        if (dy < view_disp_h || st_disp_h <= 0) {
-            int sy = (dy * view_h) / view_disp_h;
-            if (sy >= view_h) {
-                sy = view_h - 1;
-            }
-            src = fb_view + sy * SCREENWIDTH;
-        } else {
-            int st_dy = dy - view_disp_h;
-            int st_row = (st_dy * st_h) / st_disp_h;
-            if (st_row >= st_h) {
-                st_row = st_h - 1;
-            }
-            src = fb_st + (MAIN_VIEWHEIGHT - st_h + st_row) * SCREENWIDTH;
+        int sy = (dy * MAIN_VIEWHEIGHT) / ST7789_HEIGHT;
+        if (sy >= MAIN_VIEWHEIGHT) {
+            sy = MAIN_VIEWHEIGHT - 1;
         }
+        const uint8_t *src = fb + sy * SCREENWIDTH;
 
         for (int x = 0; x < max_x; x++) {
             line_be[x] = palette_be[src[x]];
