@@ -18,7 +18,6 @@
 //
 
 #if PICODOOM_RENDER_NEWHOPE
-#include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include <doom/r_data.h>
@@ -245,14 +244,6 @@ static void render_st7789_frame(void)
     int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
     int used_bottom = max_y;
     if (st_h > 0 && max_y + st_h <= ST7789_HEIGHT) {
-        static bool hdr_logged = false;
-        if (!hdr_logged && stbar) {
-            const uint8_t *b = (const uint8_t *)stbar;
-            printf("DBG: stbar_hdr %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                   b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
-            fflush(stdout);
-            hdr_logged = true;
-        }
         const uint8_t *st_src = frame_buffer[idx ^ 1u] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
         for (int row = 0; row < st_h; row++) {
             const uint8_t *src = st_src + row * SCREENWIDTH;
