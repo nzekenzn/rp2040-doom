@@ -18,7 +18,6 @@
 //
 
 #if PICODOOM_RENDER_NEWHOPE
-#include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include <doom/r_data.h>
@@ -221,27 +220,21 @@ static void render_st7789_frame(void)
     uint8_t idx = display_frame_index & 1u;
     const uint8_t *fb_view = frame_buffer[idx];
     const uint8_t *fb_st = frame_buffer[idx ^ 1u];
-    int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
 
-    static uint8_t fb_dbg_cnt = 0;
-    if (got_new && fb_dbg_cnt < 3) {
-        int first_nz = -1;
-        int last_nz = -1;
-        for (int y = 0; y < MAIN_VIEWHEIGHT; y++) {
-            const uint8_t *row = fb_view + y * SCREENWIDTH;
-            for (int x = 0; x < SCREENWIDTH; x++) {
-                if (row[x] != 0) {
-                    if (first_nz < 0) first_nz = y;
-                    last_nz = y;
-                    break;
-                }
-            }
-        }
-        printf("DBG: fb idx=%u first_nz=%d last_nz=%d viewh=%d\n",
-               (unsigned)idx, first_nz, last_nz, MAIN_VIEWHEIGHT);
-        fflush(stdout);
-        fb_dbg_cnt++;
+    int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
+    if (st_h < 0) {
+        st_h = 0;
     }
+
+    int view_h = MAIN_VIEWHEIGHT - st_h;
+    if (view_h < 1) {
+        view_h = MAIN_VIEWHEIGHT;
+    }
+
+    int st_disp_h = (st_h > 0) ? ((st_h * ST7789_HEIGHT) / SCREENHEIGHT) : 0;
+    if (st_disp_h < 0) st_disp_h = 0;
+    if (st_disp_h >= ST7789_HEIGHT) st_disp_h = ST7789_HEIGHT - 1;
+    int view_disp_h = ST7789_HEIGHT - st_disp_h;
 
     int max_x = SCREENWIDTH;
     if (max_x > ST7789_WIDTH) {
@@ -249,17 +242,16 @@ static void render_st7789_frame(void)
     }
 
     for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
-        int sy = (dy * SCREENHEIGHT) / ST7789_HEIGHT;
-        if (sy >= SCREENHEIGHT) {
-            sy = SCREENHEIGHT - 1;
-        }
-
         const uint8_t *src;
-        if (sy < MAIN_VIEWHEIGHT || st_h <= 0) {
-            int clamped_y = (sy < MAIN_VIEWHEIGHT) ? sy : (MAIN_VIEWHEIGHT - 1);
-            src = fb_view + clamped_y * SCREENWIDTH;
+        if (dy < view_disp_h || st_disp_h <= 0) {
+            int sy = (dy * view_h) / view_disp_h;
+            if (sy >= view_h) {
+                sy = view_h - 1;
+            }
+            src = fb_view + sy * SCREENWIDTH;
         } else {
-            int st_row = sy - MAIN_VIEWHEIGHT;
+            int st_dy = dy - view_disp_h;
+            int st_row = (st_dy * st_h) / st_disp_h;
             if (st_row >= st_h) {
                 st_row = st_h - 1;
             }
