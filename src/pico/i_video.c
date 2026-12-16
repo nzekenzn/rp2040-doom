@@ -18,6 +18,7 @@
 //
 
 #if PICODOOM_RENDER_NEWHOPE
+#include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include <doom/r_data.h>
@@ -51,6 +52,7 @@
 #include "st7789.h"
 
 extern void I_UpdateSound(void);
+extern int pd_frame;
 
 static const patch_t *stbar;
 
@@ -189,6 +191,8 @@ static void update_palette_if_needed(void)
 
 static void render_st7789_frame(void)
 {
+    static uint32_t dbg_cnt = 0;
+
     while (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -206,6 +210,17 @@ static void render_st7789_frame(void)
     }
 
     const uint8_t *buf = frame_buffer[display_frame_index & 1u];
+
+    if ((dbg_cnt++ % 60u) == 0u) {
+        printf("VID: pd=%d gs=%d disp=%u next=%u b0=%u bend=%u\n",
+               pd_frame,
+               (int)gamestate,
+               (unsigned)display_frame_index,
+               (unsigned)next_frame_index,
+               (unsigned)buf[0],
+               (unsigned)buf[SCREENWIDTH * (MAIN_VIEWHEIGHT - 1)]);
+        fflush(stdout);
+    }
 
     for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
         int src_y = (dy * MAIN_VIEWHEIGHT) / ST7789_HEIGHT;
