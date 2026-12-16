@@ -2113,6 +2113,18 @@ void pd_end_frame(int wipe_start) {
     }
     render_frame_buffer = frame_buffer[render_frame_index];
 
+    static uint32_t pd_end_dbg_cnt = 0;
+    if (gamestate == GS_LEVEL && ((pd_end_dbg_cnt++ % 30u) == 0u)) {
+        int vps = lastvisplane ? (int)(lastvisplane - visplanes) : 0;
+        printf("PD_END: pd=%d rfi=%u cols=%d vps=%d wipe=%d\n",
+               pd_frame,
+               (unsigned)render_frame_index,
+               (int)render_col_count,
+               vps,
+               (int)wipestate);
+        fflush(stdout);
+    }
+
     DEBUG_PINS_SET(full_render, 1);
 
     uint8_t *list_buffer_limit = list_buffer + count_of(list_buffer);
