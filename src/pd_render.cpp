@@ -98,6 +98,9 @@ void draw_cast_sprite(int sprite_lump);
 
 wipestate_t wipestate;
 static uint8_t post_wipecount;
+static uint32_t dbg_add_col_calls;
+static uint32_t dbg_add_plane_calls;
+static uint32_t dbg_wipe_skip3_ticks;
 
 // todo these are only needed temporarily, so stack or "tmp buffer"
 static uint16_t flat_decoder_buf[WHD_FLAT_DECODER_MAX_SIZE];
@@ -204,27 +207,6 @@ bool next_frame_pause;
 
 int pd_dump_frame = -1;
 
-// ===========================================================
-// LETS LOOK AT COLUMNS AGAIN
-// SORT COL
-// 19: texture_mid - need markers for fuzzy, and (floor/ceiling)
-// 5:  cmap_index
-// 8:  len
-
-// 22: (6:16) pd_scale (not sure we need this many fractional bits)
-// 10: graphic (maybe 1 bit of y)
-
-// 8: y
-// 8: x
-// 16: next
-
-// ENCODED NON SPAN:
-// <19,texture_mid:10.9> <5,cmap_index> <8, len>
-// <20,iscale:4.16> <12, col_index>
-// ENCODED SPAN:
-// <19,0x4000> <5,cmap_index> <8, len>
-// <24,0x000000> <8, visplane_idx>
-
 struct pd_column {
 #if PD_COLUMN_DEBUG
     pd_column_type type;
@@ -324,7 +306,6 @@ const char *type_name(pd_column column) {
 #endif
 static uint8_t __aligned(4) list_buffer[RENDER_COL_MAX * sizeof(pd_column) + 64*64]; // extra 64*64 is for one flat
 static uint8_t *last_list_buffer_limit = list_buffer + sizeof(list_buffer);
-//static_assert(text_font_cpy > list_buffer, "");
 #define MAX_CACHED_FLATS (sizeof(list_buffer) / 4096)
 static uint8_t cached_flat_picnum[MAX_CACHED_FLATS];
 static uint8_t cached_flat_slots;
@@ -643,8 +624,6 @@ static void push_down_x(int x, int new_index) {
 
 void pd_begin_frame() {
     DEBUG_PINS_SET(start_end, 1);
-    if (gamestate == GS_LEVEL) {
-    }
     render_frame_buffer = nullptr;
     sem_release(&core1_wake);
 
@@ -660,6 +639,8 @@ void pd_begin_frame() {
     not_fully_covered_yh = MAIN_VIEWHEIGHT - 1;
     render_col_count = 0;
     render_col_free = -1;
+    dbg_add_col_calls = 0;
+    dbg_add_plane_calls = 0;
     pd_frame++;
     DEBUG_PINS_CLR(start_end, 1);
 }
@@ -715,6 +696,7 @@ void pd_add_span() {
 #define FORCE_ISCALE 1
 
 void pd_add_column(pd_column_type type) {
+    dbg_add_col_calls++;
     int count = dc_yh - dc_yl;
     if (count < 0)
         return;
@@ -765,6 +747,7 @@ void pd_add_column(pd_column_type type) {
 }
 
 void pd_add_masked_columns(uint8_t *ys, int seg_count) {
+    dbg_add_col_calls++;
     fixed_t iscale;
 #if FORCE_ISCALE
     iscale = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
@@ -837,6 +820,7 @@ static int lightlevel(int visplane) {
 }
 
 void pd_add_plane_column(int x, int yl, int yh, fixed_t scale, int floor, int fd_num) {
+    dbg_add_plane_calls++;
     int rc_index = alloc_pd_column(x);
     if (rc_index < 0) return;
     int iscale = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
@@ -2116,10 +2100,12 @@ void pd_end_frame(int wipe_start) {
     static uint32_t pd_end_dbg_cnt = 0;
     if (gamestate == GS_LEVEL && ((pd_end_dbg_cnt++ % 30u) == 0u)) {
         int vps = lastvisplane ? (int)(lastvisplane - visplanes) : 0;
-        printf("PD_END: pd=%d rfi=%u cols=%d vps=%d wipe=%d\n",
+        printf("PD_END: pd=%d rfi=%u cols=%d addc=%u addp=%u vps=%d wipe=%d\n",
                pd_frame,
                (unsigned)render_frame_index,
                (int)render_col_count,
+               (unsigned)dbg_add_col_calls,
+               (unsigned)dbg_add_plane_calls,
                vps,
                (int)wipestate);
         fflush(stdout);
@@ -2137,6 +2123,7 @@ void pd_end_frame(int wipe_start) {
         }
         switch (wipestate) {
             case WIPESTATE_NONE: {
+                dbg_wipe_skip3_ticks = 0;
                 if (wipe_start) {
                     if (gamestate != GS_LEVEL) {
                         render_frame_index ^= 1;
@@ -2204,10 +2191,12 @@ void pd_end_frame(int wipe_start) {
                     draw_fullscreen_background(MAIN_VIEWHEIGHT, SCREENHEIGHT);
                 }
                 wipestate = WIPESTATE_SKIP3;
+                dbg_wipe_skip3_ticks = 0;
                 break;
             }
             case WIPESTATE_SKIP3: {
-                if (wipe_min >= 200) {
+                dbg_wipe_skip3_ticks++;
+                if (wipe_min >= 200 || dbg_wipe_skip3_ticks >= 30) {
                     next_video_type = gamestate == GS_LEVEL ? VIDEO_TYPE_DOUBLE : VIDEO_TYPE_SINGLE;
                     wipestate = WIPESTATE_NONE;
                     post_wipecount = 0;
