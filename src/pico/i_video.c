@@ -210,15 +210,21 @@ static void render_st7789_frame(void)
     }
 
     const uint8_t *buf = frame_buffer[display_frame_index & 1u];
+    const uint8_t *other = frame_buffer[(display_frame_index ^ 1u) & 1u];
 
     if ((dbg_cnt++ % 60u) == 0u) {
-        printf("VID: pd=%d gs=%d disp=%u next=%u b0=%u bend=%u\n",
+        int mid_off = SCREENWIDTH * (MAIN_VIEWHEIGHT / 2) + (SCREENWIDTH / 2);
+        int end_off = SCREENWIDTH * (MAIN_VIEWHEIGHT - 1);
+        printf("VID: pd=%d gs=%d disp=%u next=%u b0=%u bmid=%u bend=%u ob0=%u omid=%u\n",
                pd_frame,
                (int)gamestate,
                (unsigned)display_frame_index,
                (unsigned)next_frame_index,
                (unsigned)buf[0],
-               (unsigned)buf[SCREENWIDTH * (MAIN_VIEWHEIGHT - 1)]);
+               (unsigned)buf[mid_off],
+               (unsigned)buf[end_off],
+               (unsigned)other[0],
+               (unsigned)other[mid_off]);
         fflush(stdout);
     }
 
