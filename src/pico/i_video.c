@@ -243,7 +243,8 @@ static void render_st7789_frame(void)
     }
 
     int st_h = SCREENHEIGHT - MAIN_VIEWHEIGHT;
-    if (st_h > 0 && MAIN_VIEWHEIGHT + st_h <= ST7789_HEIGHT) {
+    int used_bottom = max_y;
+    if (st_h > 0 && max_y + st_h <= ST7789_HEIGHT) {
         const uint8_t *st_src = frame_buffer[idx ^ 1u] + (MAIN_VIEWHEIGHT - st_h) * SCREENWIDTH;
         for (int row = 0; row < st_h; row++) {
             const uint8_t *src = st_src + row * SCREENWIDTH;
@@ -253,8 +254,14 @@ static void render_st7789_frame(void)
             for (int x = max_x; x < ST7789_WIDTH; x++) {
                 line_be[x] = 0;
             }
-            st7789_draw_rgb565_region(0, MAIN_VIEWHEIGHT + row, ST7789_WIDTH, 1, line_be);
+            st7789_draw_rgb565_region(0, max_y + row, ST7789_WIDTH, 1, line_be);
         }
+        used_bottom = max_y + st_h;
+    }
+
+    memset(line_be, 0, sizeof(line_be));
+    for (int y = used_bottom; y < ST7789_HEIGHT; y++) {
+        st7789_draw_rgb565_region(0, y, ST7789_WIDTH, 1, line_be);
     }
 
     if (got_new && sem_available(&display_frame_freed) == 0) {
