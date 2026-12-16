@@ -479,9 +479,7 @@ void D_RunFrame()
             I_FinishUpdate ();
         }
 #else
-        do {
-            D_Display();
-        } while (wipestate);
+        D_Display();
 #endif
     }
     if (rf_trace) {
@@ -1631,7 +1629,7 @@ void D_DoomMain (void)
     }
 #endif
 
-#if !DO_TINY
+#if !DOOM_TINY
     if (startloadgame >= 0)
     {
         M_StringCopy(file, P_SaveGameFile(startloadgame), sizeof(file));
