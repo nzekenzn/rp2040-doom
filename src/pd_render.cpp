@@ -2094,12 +2094,6 @@ static void uh_oh_discard_columns(int render_col_limit) {
 }
 
 void pd_end_frame(int wipe_start) {
-    static uint8_t pef_dbg = 0;
-    bool trace = (pef_dbg < 3);
-    if (trace) {
-        printf("DBG: pef1 ws=%d freed=%d\n", wipe_start, (int)sem_available(&display_frame_freed));
-        fflush(stdout);
-    }
     DEBUG_PINS_SET(start_end, 2);
 #if !PICO_ON_DEVICE
 #endif
@@ -2110,10 +2104,6 @@ void pd_end_frame(int wipe_start) {
     }
 #endif
     sem_acquire_blocking(&display_frame_freed);
-    if (trace) {
-        printf("DBG: pef2 got freed\n");
-        fflush(stdout);
-    }
     bool showing_help = inhelpscreens;
     static boolean was_in_help;
     if (gamestate == GS_LEVEL) {
@@ -2180,7 +2170,7 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case WIPESTATE_SKIP1: {
-                if (wipe_min > 32) wipestate = WIPESTATE_REDRAW1;
+                wipestate = WIPESTATE_REDRAW2;
                 break;
             }
             case WIPESTATE_REDRAW1: {
@@ -2274,15 +2264,7 @@ void pd_end_frame(int wipe_start) {
     }
 #endif
     sem_release(&core0_done);
-    if (trace) {
-        printf("DBG: pef3 wait core1_done\n");
-        fflush(stdout);
-    }
     sem_acquire_blocking(&core1_done);
-    if (trace) {
-        printf("DBG: pef4 got core1_done\n");
-        fflush(stdout);
-    }
     draw_fuzz_columns();
     DEBUG_PINS_CLR(full_render, 1);
     NetUpdate();
@@ -2427,21 +2409,12 @@ void pd_end_frame(int wipe_start) {
     }
 #endif
     sem_release(&render_frame_ready);
-    if (trace) {
-        printf("DBG: pef5 done\n");
-        fflush(stdout);
-        pef_dbg++;
-    }
     DEBUG_PINS_CLR(start_end, 2);
 }
 
 void pd_core1_loop() {
-    static uint8_t c1_dbg = 0;
-    bool c1_trace = (c1_dbg < 3);
 #if PICO_ON_DEVICE
-    if (c1_trace) { printf("DBG: c1_1 wake\n"); fflush(stdout); }
     sem_acquire_blocking(&core1_wake);
-    if (c1_trace) { printf("DBG: c1_2 flats\n"); fflush(stdout); }
 #if USE_CORE1_FOR_FLATS
     while (!sem_acquire_timeout_ms(&core1_do_flats, 1)) {
         SafeUpdateSound();
@@ -2450,20 +2423,17 @@ void pd_core1_loop() {
     draw_visplanes(core1_fr_list);
     interp_in_use = false;
 #if USE_CORE1_FOR_REGULAR
-    if (c1_trace) { printf("DBG: c1_3 reg1\n"); fflush(stdout); }
     while (!sem_acquire_timeout_ms(&core1_do_regular, 1)) {
         SafeUpdateSound();
     }
     draw_regular_columns(1);
 #endif
 #endif
-    if (c1_trace) { printf("DBG: c1_4 c0_done\n"); fflush(stdout); }
     while (!sem_acquire_timeout_ms(&core0_done, 1)) {
         SafeUpdateSound();
     }
 #endif
     sem_release(&core1_done);
-    if (c1_trace) { printf("DBG: c1_5 done\n"); fflush(stdout); c1_dbg++; }
 }
 
 #if PICO_ON_DEVICE
