@@ -115,16 +115,8 @@ void I_SetPaletteNum(int doompalette)
 
 void I_FinishUpdate(void)
 {
-    if (sem_try_acquire(&render_frame_ready)) {
-        display_video_type = next_video_type;
-        display_frame_index = next_frame_index;
-        display_overlay_index = next_overlay_index;
-#if !DEMO1_ONLY
-        video_scroll = next_video_scroll;
-#endif
-        if (sem_available(&display_frame_freed) == 0) {
-            sem_release(&display_frame_freed);
-        }
+    if (sem_available(&display_frame_freed) == 0) {
+        sem_release(&display_frame_freed);
     }
 }
 
@@ -197,15 +189,6 @@ static void update_palette_if_needed(void)
 static void render_st7789_frame(void)
 {
     bool got_new = sem_try_acquire(&render_frame_ready);
-    if (!got_new) {
-        for (int attempt = 0; attempt < 3; attempt++) {
-            if (sem_acquire_timeout_ms(&render_frame_ready, 1)) {
-                got_new = true;
-                break;
-            }
-            I_UpdateSound();
-        }
-    }
     if (got_new) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -232,13 +215,10 @@ static void render_st7789_frame(void)
         if (sy < MAIN_VIEWHEIGHT) {
             src = frame_buffer[display_frame_index & 1u] + sy * SCREENWIDTH;
         } else {
-            int bottom_row = sy - MAIN_VIEWHEIGHT;
-            int max_bottom_row = MAIN_VIEWHEIGHT - 32 - 1;
-            if (bottom_row > max_bottom_row) {
-                bottom_row = max_bottom_row;
-            }
-            src = frame_buffer[(display_frame_index & 1u) ^ 1u] +
-                  (MAIN_VIEWHEIGHT - 32 + bottom_row) * SCREENWIDTH;
+            int row = MAIN_VIEWHEIGHT - 32 + (sy - MAIN_VIEWHEIGHT);
+            if (row < 0) row = 0;
+            if (row >= MAIN_VIEWHEIGHT) row = MAIN_VIEWHEIGHT - 1;
+            src = frame_buffer[(display_frame_index & 1u) ^ 1u] + row * SCREENWIDTH;
         }
 
         for (int x = 0; x < max_x; x++) {
@@ -250,7 +230,7 @@ static void render_st7789_frame(void)
         st7789_draw_rgb565_region(0, dy, ST7789_WIDTH, 1, line_be);
     }
 
-    if (got_new && sem_available(&display_frame_freed) == 0) {
+    if (sem_available(&display_frame_freed) == 0) {
         sem_release(&display_frame_freed);
     }
 }
