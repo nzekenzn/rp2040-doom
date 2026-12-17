@@ -68,6 +68,7 @@ unsigned int joywait = 0;
 pixel_t *I_VideoBuffer;
 
 uint8_t __aligned(4) frame_buffer[2][SCREENWIDTH * MAIN_VIEWHEIGHT];
+uint8_t __aligned(4) stbar_buffer[SCREENWIDTH * 32];
 static uint16_t palette_be[256];
 static uint16_t shared_pal_be[NUM_SHARED_PALETTES][16];
 static int8_t next_pal = 0;
@@ -191,7 +192,6 @@ static void update_palette_if_needed(void)
 
 static const uint8_t *source_pixel_ptr(
     const uint8_t *buf,
-    const uint8_t *other,
     uint8_t vtype,
     int src_y,
     int x)
@@ -204,10 +204,10 @@ static const uint8_t *source_pixel_ptr(
     }
 
     if (vtype == VIDEO_TYPE_DOUBLE || vtype == VIDEO_TYPE_SINGLE) {
-        int sub_y = src_y - 32;
+        int sub_y = src_y - MAIN_VIEWHEIGHT;
         if (sub_y < 0) sub_y = 0;
-        if (sub_y >= MAIN_VIEWHEIGHT) sub_y = MAIN_VIEWHEIGHT - 1;
-        return other + sub_y * SCREENWIDTH + x;
+        if (sub_y >= 32) sub_y = 31;
+        return stbar_buffer + sub_y * SCREENWIDTH + x;
     }
 
     return buf + (MAIN_VIEWHEIGHT - 1) * SCREENWIDTH + x;
@@ -238,7 +238,6 @@ static void render_st7789_frame(void)
     }
 
     const uint8_t *buf = frame_buffer[display_frame_index & 1u];
-    const uint8_t *other = frame_buffer[(display_frame_index ^ 1u) & 1u];
     uint8_t vtype = display_video_type;
 
     int src_h = (vtype == VIDEO_TYPE_DOUBLE || vtype == VIDEO_TYPE_SINGLE)
@@ -254,7 +253,7 @@ static void render_st7789_frame(void)
         }
 
         for (int x = 0; x < max_x; x++) {
-            const uint8_t *px = source_pixel_ptr(buf, other, vtype, src_y, x);
+            const uint8_t *px = source_pixel_ptr(buf, vtype, src_y, x);
             line_be[x] = palette_be[*px];
         }
         for (int x = max_x; x < ST7789_WIDTH; x++) {
