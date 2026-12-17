@@ -168,7 +168,6 @@ int pd_flag;
 fixed_t pd_scale;
 
 extern uint8_t __aligned(4) frame_buffer[2][SCREENWIDTH * MAIN_VIEWHEIGHT];
-extern uint8_t __aligned(4) stbar_buffer[SCREENWIDTH * 32];
 static uint8_t __aligned(4) visplane_bit[(SCREENWIDTH / 8) * MAIN_VIEWHEIGHT];
 static int8_t flatnum_first[256];
 
@@ -1212,13 +1211,9 @@ static void draw_visplanes(int16_t fr_list) {
             }
             if (fr_pos == -1) {
                 flush_visplanes(flatnum_next, numvisplanes);
-                memset(visplane_heads, -1, numvisplanes * sizeof(visplane_heads[0]));
-                for (int k = 0; k < numvisplanes; k++) {
-                    uint8_t picnum = translate_picnum(visplanes[k].picnum);
-                    flatnum_next[k] = flatnum_first[picnum];
-                    flatnum_first[picnum] = (int8_t) k;
-                }
+                memset(visplane_heads, -1, MAXVISPLANES * 2);
                 fr_pos = fr_list;
+                break;
             }
             auto &fr = flat_runs[fr_pos];
             fr.x_start = x_start;
@@ -1948,16 +1943,16 @@ void maybe_draw_single_screen(int patch_num) {
         draw_splash(patch_num, 0, MAIN_VIEWHEIGHT, frame_buffer[render_frame_index]);
         sub_gamestate = 1;
     } else if (sub_gamestate == 1) {
-        draw_splash(patch_num, MAIN_VIEWHEIGHT, SCREENHEIGHT, stbar_buffer);
+        draw_splash(patch_num, MAIN_VIEWHEIGHT, SCREENHEIGHT,
+                    frame_buffer[render_frame_index^1] + (MAIN_VIEWHEIGHT - 32) * SCREENWIDTH);
         sub_gamestate = 2;
     }
 }
 
 void draw_stbar_on_framebuffer(int frame, boolean refresh) {
-    (void)frame;
     V_BeginPatchList(vpatchlists->framebuffer);
     ST_drawWidgets(refresh);
-    I_VideoBuffer = stbar_buffer - MAIN_VIEWHEIGHT * SCREENWIDTH;
+    I_VideoBuffer = frame_buffer[frame] - 32 * SCREENWIDTH;
     V_RestoreBuffer();
     V_DrawPatchList(vpatchlists->framebuffer);
     I_VideoBuffer = render_frame_buffer;
@@ -1967,7 +1962,7 @@ static void draw_framebuffer_patches_fullscreen() {
     V_RestoreBuffer();
     vpatch_clip_bottom = MAIN_VIEWHEIGHT;
     V_DrawPatchList(vpatchlists->framebuffer);
-    I_VideoBuffer = stbar_buffer - MAIN_VIEWHEIGHT * SCREENWIDTH;
+    I_VideoBuffer = frame_buffer[render_frame_index^1] - 32 * SCREENWIDTH;
     V_RestoreBuffer();
     vpatch_clip_top = SCREENHEIGHT-32;
     vpatch_clip_bottom = SCREENHEIGHT;
@@ -1982,7 +1977,7 @@ void draw_fullscreen_background(int top, int bottom) {
            (top >= MAIN_VIEWHEIGHT && bottom > MAIN_VIEWHEIGHT));
     int patch_num = 0;
     byte *top_pixel = top < MAIN_VIEWHEIGHT ? render_frame_buffer + top * SCREENWIDTH :
-                        stbar_buffer + (top - MAIN_VIEWHEIGHT) * SCREENWIDTH;
+                        frame_buffer[render_frame_index^1] + (top - 32) * SCREENWIDTH;
     switch (gamestate) {
         case GS_INTERMISSION:
             patch_num = wi_background_patch_num;
@@ -2037,7 +2032,7 @@ void draw_fullscreen_background(int top, int bottom) {
         V_BeginPatchList(vpatchlists->framebuffer);
         WI_Drawer();
         if (top >= MAIN_VIEWHEIGHT) {
-            I_VideoBuffer = stbar_buffer - MAIN_VIEWHEIGHT * SCREENWIDTH;
+            I_VideoBuffer = frame_buffer[render_frame_index ^ 1] - 32 * SCREENWIDTH;
         }
         V_RestoreBuffer();
         vpatch_clip_top = top;
@@ -2265,7 +2260,7 @@ void pd_end_frame(int wipe_start) {
                     if (automapactive)
                         AM_Drawer();
                     ST_Drawer(false, !pre_wipe_state);
-                    draw_stbar_on_framebuffer(render_frame_index, true);
+                    draw_stbar_on_framebuffer(render_frame_index ^ 1, true);
                     sub_gamestate = 0;
                     next_video_type = VIDEO_TYPE_DOUBLE;
                 }
@@ -2275,7 +2270,8 @@ void pd_end_frame(int wipe_start) {
                 if (!wipestate && post_wipecount < 2) {
                     if (post_wipecount == 1 && wi_background_patch_num) {
                         draw_splash(wi_background_patch_num, 0, MAIN_VIEWHEIGHT, frame_buffer[render_frame_index]);
-                        draw_splash(wi_background_patch_num, MAIN_VIEWHEIGHT, SCREENHEIGHT, stbar_buffer);
+                        draw_splash(wi_background_patch_num, MAIN_VIEWHEIGHT, SCREENHEIGHT,
+                                    frame_buffer[render_frame_index ^ 1] + (MAIN_VIEWHEIGHT - 32) * SCREENWIDTH);
                     }
                     post_wipecount++;
                 }
@@ -2430,7 +2426,7 @@ void pd_start_save_pause(void) {
     sem_acquire_blocking(&display_frame_freed);
     old_video_type = next_video_type;
     if (old_video_type == VIDEO_TYPE_DOUBLE) {
-        draw_stbar_on_framebuffer(render_frame_index, false);
+        draw_stbar_on_framebuffer(render_frame_index ^ 1, false);
     }
     next_video_type = VIDEO_TYPE_SAVING;
     sem_release(&render_frame_ready);
