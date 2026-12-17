@@ -110,6 +110,10 @@ static volatile int dbg_last_tex_num = -1;
 static volatile int dbg_last_fd_num = -1;
 static volatile uint32_t dbg_last_move_ms;
 
+extern int pd_frame;
+static uint8_t render_frame_index;
+static int16_t render_col_count;
+
 static void pd_mark(uint32_t stg) {
     dbg_stage_marker = stg;
     if (get_core_num()) {
@@ -227,7 +231,6 @@ static uint8_t __aligned(4) visplane_bit[(SCREENWIDTH / 8) * MAIN_VIEWHEIGHT]; /
 static int8_t flatnum_first[256];
 
 static uint8_t *render_frame_buffer;
-static uint8_t render_frame_index;
 static uint8_t render_overlay_index;
 
 static_assert(NO_USE_DC_COLORMAP, "");
@@ -365,7 +368,6 @@ static uint8_t *last_list_buffer_limit = list_buffer + sizeof(list_buffer);
 static uint8_t cached_flat_picnum[MAX_CACHED_FLATS];
 static uint8_t cached_flat_slots;
 static uint8_t *cached_flat0;
-static int16_t render_col_count;
 #define render_cols ((pd_column *)list_buffer)
 #define flat_runs ((flat_run *)list_buffer)
 static int16_t render_col_free;
