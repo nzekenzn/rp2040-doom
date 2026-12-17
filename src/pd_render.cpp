@@ -1060,6 +1060,10 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                     uint32_t position;
 #endif
                     for (int16_t fr = visplane_heads[vp]; fr != -1; fr = flat_runs[fr].next) {
+                        if (flat_runs[fr].y >= MAIN_VIEWHEIGHT || flat_runs[fr].x_end <= flat_runs[fr].x_start ||
+                            flat_runs[fr].x_end > SCREENWIDTH) {
+                            continue;
+                        }
                         int delta;
                         if (flat_runs[fr].y != last_y) {
                             fixed_t distance = FastFixedMul(rel_height, yslope[flat_runs[fr].y]);
@@ -2097,7 +2101,7 @@ void pd_end_frame(int wipe_start) {
     while (!sem_available(&display_frame_freed)) {
         dbg_stage_marker = 11;
         I_UpdateSound();
-        if ((++wait_df_ticks % 200000u) == 0u) {
+        if ((++wait_df_ticks % 1000000u) == 0u) {
             printf("HANG: wait display_frame_freed pd=%d\n", pd_frame);
             fflush(stdout);
         }
@@ -2115,7 +2119,7 @@ void pd_end_frame(int wipe_start) {
     render_frame_buffer = frame_buffer[render_frame_index];
 
     static uint32_t pd_end_dbg_cnt = 0;
-    if (gamestate == GS_LEVEL && ((pd_end_dbg_cnt++ % 30u) == 0u)) {
+    if (gamestate == GS_LEVEL && ((pd_end_dbg_cnt++ % 60u) == 0u)) {
         int vps = lastvisplane ? (int)(lastvisplane - visplanes) : 0;
         printf("PD_END: pd=%d rfi=%u cols=%d addc=%u addp=%u vps=%d wipe=%d\n",
                pd_frame,
@@ -2286,7 +2290,7 @@ void pd_end_frame(int wipe_start) {
     sem_release(&core0_done);
     uint32_t wait_c1_ticks = 0;
     while (!sem_try_acquire(&core1_done)) {
-        if ((++wait_c1_ticks % 200000u) == 0u) {
+        if ((++wait_c1_ticks % 1000000u) == 0u) {
             printf("HANG: wait core1_done pd=%d stg=%lu pic=%d\n",
                    pd_frame,
                    (unsigned long)dbg_stage_marker,
