@@ -215,6 +215,7 @@ static const uint8_t *source_pixel_ptr(
 
 static void render_st7789_frame(void)
 {
+    bool got_frame = false;
     while (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -222,9 +223,14 @@ static void render_st7789_frame(void)
 #if !DEMO1_ONLY
         video_scroll = next_video_scroll;
 #endif
+        got_frame = true;
     }
 
     update_palette_if_needed();
+
+    if (!got_frame && next_pal < 0) {
+        return;
+    }
 
     int max_x = SCREENWIDTH;
     if (max_x > ST7789_WIDTH) {
@@ -257,8 +263,10 @@ static void render_st7789_frame(void)
         st7789_draw_rgb565_region(0, dy, ST7789_WIDTH, 1, line_be);
     }
 
-    while (sem_available(&display_frame_freed) < 2) {
-        sem_release(&display_frame_freed);
+    if (got_frame) {
+        while (sem_available(&display_frame_freed) < 2) {
+            sem_release(&display_frame_freed);
+        }
     }
 }
 
