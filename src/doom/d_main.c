@@ -145,18 +145,8 @@ void R_ExecuteSetViewSize (void);
 
 boolean D_Display (void)
 {
-    static uint8_t dd_dbg = 0;
-    boolean dd_trace = (dd_dbg < 3);
-    if (dd_trace) {
-        printf("DBG: dd start\n");
-        fflush(stdout);
-    }
 #if PICO_DOOM
     pd_begin_frame();
-    if (dd_trace) {
-        printf("DBG: dd after pd_begin_frame\n");
-        fflush(stdout);
-    }
 #endif
 
 #if !DOOM_TINY
@@ -238,11 +228,6 @@ boolean D_Display (void)
 #endif
 	    R_RenderPlayerView (&players[displayplayer]);
 
-    if (dd_trace) {
-        printf("DBG: dd after view\n");
-        fflush(stdout);
-    }
-
 #if !DOOM_TINY
     if (gamestate == GS_LEVEL && gametic)
 	HU_Drawer ();
@@ -309,24 +294,11 @@ boolean D_Display (void)
 #endif
 
 #if PICO_DOOM
-    if (dd_trace) {
-        printf("DBG: dd before pd_end_frame wipe=%d\n", (int)wipe);
-        fflush(stdout);
-    }
     pd_end_frame(wipe);
-    if (dd_trace) {
-        printf("DBG: dd after pd_end_frame\n");
-        fflush(stdout);
-    }
 #else
     M_Drawer ();
 #endif
     NetUpdate ();
-    if (dd_trace) {
-        printf("DBG: dd done\n");
-        fflush(stdout);
-        dd_dbg++;
-    }
 
     return wipe;
 }
@@ -416,13 +388,6 @@ boolean D_GrabMouseCallback(void)
 
 void D_RunFrame()
 {
-    static uint8_t rf_dbg = 0;
-    boolean rf_trace = (rf_dbg < 3);
-    if (rf_trace) {
-        printf("DBG: rf TryRunTics\n");
-        fflush(stdout);
-    }
-
 #if !DOOM_TINY
     int nowtime;
     int tics;
@@ -444,7 +409,6 @@ void D_RunFrame()
         I_UpdateNoBlit ();
         M_Drawer ();
         I_FinishUpdate ();
-        if (rf_trace) rf_dbg++;
         return;
     }
 #endif
@@ -453,18 +417,10 @@ void D_RunFrame()
 
     TryRunTics ();
 
-    if (rf_trace) {
-        printf("DBG: rf S_UpdateSounds\n");
-        fflush(stdout);
-    }
     S_UpdateSounds (players[consoleplayer].mo);
 
     if (screenvisible && !nodrawers)
     {
-        if (rf_trace) {
-            printf("DBG: rf D_Display\n");
-            fflush(stdout);
-        }
 #if !DOOM_TINY
         if ((wipe = D_Display ()))
         {
@@ -472,20 +428,11 @@ void D_RunFrame()
 
             wipestart = I_GetTime () - 1;
         } else {
-            if (rf_trace) {
-                printf("DBG: rf I_FinishUpdate\n");
-                fflush(stdout);
-            }
             I_FinishUpdate ();
         }
 #else
         D_Display();
 #endif
-    }
-    if (rf_trace) {
-        printf("DBG: rf done\n");
-        fflush(stdout);
-        rf_dbg++;
     }
 }
 
@@ -507,19 +454,12 @@ void D_DoomLoop (void)
 
     main_loop_started = true;
 
-    printf("DBG: D_DoomLoop start\n");
-    fflush(stdout);
-
     I_SetWindowTitle(gamedescription);
     I_GraphicsCheckCommandLine();
 #if !NO_USE_MOUSE
     I_SetGrabMouseCallback(D_GrabMouseCallback);
 #endif
-    printf("DBG: before I_InitGraphics\n");
-    fflush(stdout);
     I_InitGraphics();
-    printf("DBG: after I_InitGraphics\n");
-    fflush(stdout);
 #if USB_SUPPORT
     printf("Sleeping 2s for USB devices\n");
     absolute_time_t end_time = make_timeout_time_ms(2000);
@@ -529,20 +469,12 @@ void D_DoomLoop (void)
 #endif
     EnableLoadingDisk();
 
-    printf("DBG: before TryRunTics\n");
-    fflush(stdout);
     TryRunTics();
-    printf("DBG: after TryRunTics\n");
-    fflush(stdout);
 
     V_RestoreBuffer();
     R_ExecuteSetViewSize();
 
-    printf("DBG: before D_StartGameLoop\n");
-    fflush(stdout);
     D_StartGameLoop();
-    printf("DBG: after D_StartGameLoop\n");
-    fflush(stdout);
 
     if (testcontrols)
     {
@@ -551,12 +483,6 @@ void D_DoomLoop (void)
 
     while (1)
     {
-        static uint32_t dbg_frames = 0;
-        if (dbg_frames < 5 || (dbg_frames % 100) == 0) {
-            printf("DBG: frame %lu gs=%d\n", (unsigned long)dbg_frames, (int)gamestate);
-            fflush(stdout);
-        }
-        dbg_frames++;
         D_RunFrame();
 #if PICO_DOOM_INFO
         static uint8_t x = 0;
@@ -1591,8 +1517,6 @@ void D_DoomMain (void)
 
     DEH_printf("ST_Init: Init status bar.\n");
     ST_Init ();
-    printf("DBG: after ST_Init\n");
-    fflush(stdout);
 
     if (gamemode == commercial && W_CheckNumForName("map01") < 0)
         storedemo = true;
@@ -1640,17 +1564,9 @@ void D_DoomMain (void)
     if (gameaction != ga_loadgame )
     {
 	if (autostart || netgame) {
-	    printf("DBG: before G_InitNew\n");
-	    fflush(stdout);
 	    G_InitNew (startskill, startepisode, startmap);
-	    printf("DBG: after G_InitNew\n");
-	    fflush(stdout);
 	} else {
-	    printf("DBG: before D_StartTitle\n");
-	    fflush(stdout);
 	    D_StartTitle ();
-	    printf("DBG: after D_StartTitle\n");
-	    fflush(stdout);
 	}
     }
 
@@ -1659,7 +1575,5 @@ void D_DoomMain (void)
         I_InputInit();
     }
 
-    printf("DBG: before D_DoomLoop\n");
-    fflush(stdout);
     D_DoomLoop ();
 }
