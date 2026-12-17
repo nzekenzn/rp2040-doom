@@ -102,6 +102,7 @@ static uint32_t dbg_add_col_calls;
 static uint32_t dbg_add_plane_calls;
 static uint32_t dbg_wipe_skip3_ticks;
 static volatile uint32_t dbg_stage_marker;
+static volatile int dbg_last_flat_picnum = -1;
 
 // todo these are only needed temporarily, so stack or "tmp buffer"
 static uint16_t flat_decoder_buf[WHD_FLAT_DECODER_MAX_SIZE];
@@ -931,6 +932,8 @@ static int translate_picnum(int picnum) {
 }
 
 static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
+    dbg_stage_marker = 223;
+    dbg_last_flat_picnum = picnum;
     uint8_t *flat_data = cached_flat0 - cache_slot * 4096;
     DEBUG_PINS_SET(flat_decode, 1);
     uint16_t *pos = flat_decoder_buf;
@@ -986,6 +989,7 @@ static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
 }
 
 static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
+    dbg_stage_marker = 222;
     angle_t angle = (viewangle + x_to_viewangle(0)) >> ANGLETOFINESHIFT;
     fixed_t viewcosangle = finecosine(angle);
     fixed_t viewsinangle = finesine(angle);
@@ -998,6 +1002,7 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
     for(int pass=0;pass<2;pass++) {
         for (int i = 0; i < numvisplanes; i++) {
             int picnum = translate_picnum(visplanes[i].picnum);
+            dbg_last_flat_picnum = picnum;
             bool any = false;
             for(int vpcheck = flatnum_first[picnum]; vpcheck != -1; vpcheck = flatnum_next[vpcheck]) {
                 if (visplane_heads[vpcheck] != -1) {
@@ -1030,6 +1035,7 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                 if (!flat_data) {
                     flat_data = decode_flat_to_slot(cache_slot, picnum);
                 }
+                dbg_stage_marker = 224;
                 DEBUG_PINS_SET(render_flat, 2);
                 DEBUG_PINS_SET(render_thing, 2);
                 int8_t vp = flatnum_first[picnum];
@@ -1146,6 +1152,7 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
 }
 
 static void draw_visplanes(int16_t fr_list) {
+    dbg_stage_marker = 221;
     if (!lastvisplane) return;
     int numvisplanes = lastvisplane - visplanes;
 
@@ -1239,6 +1246,7 @@ static void draw_visplanes(int16_t fr_list) {
     if (fr_pos != fr_list) {
         flush_visplanes(flatnum_next, numvisplanes);
     }
+    dbg_stage_marker = 225;
 }
 
 static inline void col_render(uint8_t *dest, uint count, const uint8_t *source, fixed_t frac, fixed_t fracstep, const lighttable_t* colormap) {
@@ -2279,7 +2287,10 @@ void pd_end_frame(int wipe_start) {
     uint32_t wait_c1_ticks = 0;
     while (!sem_try_acquire(&core1_done)) {
         if ((++wait_c1_ticks % 200000u) == 0u) {
-            printf("HANG: wait core1_done pd=%d stg=%lu\n", pd_frame, (unsigned long)dbg_stage_marker);
+            printf("HANG: wait core1_done pd=%d stg=%lu pic=%d\n",
+                   pd_frame,
+                   (unsigned long)dbg_stage_marker,
+                   dbg_last_flat_picnum);
             fflush(stdout);
         }
     }
