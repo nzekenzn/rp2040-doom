@@ -99,64 +99,7 @@ void draw_cast_sprite(int sprite_lump);
 
 wipestate_t wipestate;
 static uint8_t post_wipecount;
-static uint32_t dbg_add_col_calls;
-static uint32_t dbg_add_plane_calls;
 static uint32_t dbg_wipe_skip3_ticks;
-static volatile uint32_t dbg_stage_marker;
-static volatile uint32_t dbg_c1_stage_marker;
-static volatile int dbg_last_flat_picnum = -1;
-static volatile int dbg_last_patch_num = -1;
-static volatile int dbg_last_tex_num = -1;
-static volatile int dbg_last_fd_num = -1;
-static volatile uint32_t dbg_last_move_ms;
-
-extern int pd_frame;
-static uint8_t render_frame_index;
-static int16_t render_col_count;
-
-static void pd_mark(uint32_t stg) {
-    dbg_stage_marker = stg;
-    if (get_core_num()) {
-        dbg_c1_stage_marker = stg;
-    }
-#if PICO_ON_DEVICE
-    dbg_last_move_ms = to_ms_since_boot(get_absolute_time());
-#endif
-}
-
-static void pd_watchdog_poll(const char *ctx) {
-#if PICO_ON_DEVICE
-    static uint32_t last_report_ms;
-    static uint32_t last_seen_stg;
-    static int last_seen_pd;
-    uint32_t now = to_ms_since_boot(get_absolute_time());
-    if (dbg_stage_marker != last_seen_stg || pd_frame != last_seen_pd) {
-        last_seen_stg = dbg_stage_marker;
-        last_seen_pd = pd_frame;
-        last_report_ms = now;
-        return;
-    }
-    if ((uint32_t)(now - last_report_ms) >= 1000u) {
-        last_report_ms = now;
-        printf("STALL: ctx=%s pd=%d gs=%d stg=%lu c1=%lu pic=%d pat=%d tex=%d fd=%d rfi=%u cols=%d wipe=%d\n",
-               ctx,
-               pd_frame,
-               (int)gamestate,
-               (unsigned long)dbg_stage_marker,
-               (unsigned long)dbg_c1_stage_marker,
-               dbg_last_flat_picnum,
-               dbg_last_patch_num,
-               dbg_last_tex_num,
-               dbg_last_fd_num,
-               (unsigned)render_frame_index,
-               (int)render_col_count,
-               (int)wipestate);
-        fflush(stdout);
-    }
-#else
-    (void)ctx;
-#endif
-}
 
 // todo these are only needed temporarily, so stack or "tmp buffer"
 static uint16_t flat_decoder_buf[WHD_FLAT_DECODER_MAX_SIZE];
@@ -205,7 +148,6 @@ const int16_t fuzzoffset[FUZZTABLE] =
 #include <algorithm>
 
 #if PICO_ON_DEVICE
-//extern fixed_t FastFixedMul(fixed_t a, fixed_t b);
 #define FastFixedMul FixedMulInline
 #else
 #define FastFixedMul FixedMul
@@ -219,7 +161,6 @@ const int16_t fuzzoffset[FUZZTABLE] =
 #if !PICO_ON_DEVICE
 #define DUMP_SORTING 1
 #endif
-// seems to work
 typedef unsigned int uint;
 
 int pd_frame;
@@ -227,14 +168,15 @@ int pd_flag;
 fixed_t pd_scale;
 
 extern uint8_t __aligned(4) frame_buffer[2][SCREENWIDTH * MAIN_VIEWHEIGHT];
-static uint8_t __aligned(4) visplane_bit[(SCREENWIDTH / 8) * MAIN_VIEWHEIGHT]; // this is also used for patch decoding in core1 (since flats are done by then)
+static uint8_t __aligned(4) visplane_bit[(SCREENWIDTH / 8) * MAIN_VIEWHEIGHT];
 static int8_t flatnum_first[256];
 
 static uint8_t *render_frame_buffer;
+static uint8_t render_frame_index;
 static uint8_t render_overlay_index;
 
 static_assert(NO_USE_DC_COLORMAP, "");
-static_assert(USE_ROWAD, ""); // don't want things moving!
+static_assert(USE_ROWAD, "");
 
 #define SHOW_COLUMN_STATS 0
 #define SHOW_COSTLY_DATA_STATS 0
@@ -253,7 +195,6 @@ static_assert(TEXTUREMID_PLANE == 0x3ffff, "");
 #define DDA_MIN 0
 #define DDA_SHIFT 0
 #define DDA_DOWN_SHIFT(x) ((x)>>DDA_SHIFT)
-// note max is slightly over this, but the texture is likely unintelligable at this point anyway
 #define DDA_MAX 0xfffff
 #define DDA_CLAMP(x) (((uint)((x)<<12))>>12)
 #define DDA_UP_SHIFT(x) ((x) << DDA_SHIFT)
@@ -270,13 +211,13 @@ struct pd_column {
     uint8_t yl;
     uint8_t yh;
 
-    uint32_t scale: 24; // ? 22 + yh = 29
+    uint32_t scale: 24;
     uint8_t colormap_index: 5;
 
     uint8_t col_hi: 3;
     uint32_t col_lo: 5;
 
-    int32_t texturemid: 19; // 0x7ffff for flat
+    int32_t texturemid: 19;
 
     union {
         uint8_t plane;
@@ -298,25 +239,21 @@ struct __packed __aligned(2) flat_run {
 
 static_assert(sizeof(flat_run) == 6, "");
 static_assert(sizeof(pd_column) == 12, "");
-static_assert(sizeof(pd_column) == sizeof(flat_run) * 2, ""); // we pack two into the space of the other
+static_assert(sizeof(pd_column) == sizeof(flat_run) * 2, "");
 
 static __aligned(4) int16_t column_heads[SCREENWIDTH * 2];
 #define fuzzy_column_heads (&column_heads[SCREENWIDTH])
 
 static void SafeUpdateSound() {
-    uint32_t prev_stg = dbg_stage_marker;
-    pd_mark(prev_stg * 10u + 1u);
     boolean save = false;
     if (get_core_num()) {
         save = interp_in_use;
-        // setting this causes the scanline code to save/restore the interp settings
         interp_in_use = true;
     }
     I_UpdateSound();
     if (get_core_num()) {
         interp_in_use = save;
     }
-    pd_mark(prev_stg);
 }
 
 static bool column_is_psprite(const pd_column &c) {
@@ -362,12 +299,13 @@ const char *type_name(pd_column column) {
 #else
 #define RENDER_COL_MAX 7200
 #endif
-static uint8_t __aligned(4) list_buffer[RENDER_COL_MAX * sizeof(pd_column) + 64*64]; // extra 64*64 is for one flat
+static uint8_t __aligned(4) list_buffer[RENDER_COL_MAX * sizeof(pd_column) + 64*64];
 static uint8_t *last_list_buffer_limit = list_buffer + sizeof(list_buffer);
 #define MAX_CACHED_FLATS (sizeof(list_buffer) / 4096)
 static uint8_t cached_flat_picnum[MAX_CACHED_FLATS];
 static uint8_t cached_flat_slots;
 static uint8_t *cached_flat0;
+static int16_t render_col_count;
 #define render_cols ((pd_column *)list_buffer)
 #define flat_runs ((flat_run *)list_buffer)
 static int16_t render_col_free;
@@ -671,23 +609,15 @@ static void push_down_x_fuzzy(int x, int16_t new_index) {
 }
 
 static void push_down_x(int x, int new_index) {
-#if PICO_ON_DEVICE
-#endif
     push_down_x_guts(x, new_index);
-#if PICO_ON_DEVICE
-#endif
 }
 
 void pd_begin_frame() {
     DEBUG_PINS_SET(start_end, 1);
-    pd_mark(1);
     render_frame_buffer = nullptr;
-    pd_mark(2);
     sem_release(&core1_wake);
-    pd_mark(3);
 
     reset_framedrawables();
-    pd_mark(4);
 #if !PICO_ON_DEVICE
     textures.clear();
     patches.clear();
@@ -699,16 +629,12 @@ void pd_begin_frame() {
     not_fully_covered_yh = MAIN_VIEWHEIGHT - 1;
     render_col_count = 0;
     render_col_free = -1;
-    dbg_add_col_calls = 0;
-    dbg_add_plane_calls = 0;
     pd_frame++;
-    pd_mark(5);
     DEBUG_PINS_CLR(start_end, 1);
 }
 
 static void interp_init() {
 #if USE_INTERP
-    pd_mark(310);
     interp_config c = interp_default_config();
 
     c = interp_default_config();
@@ -722,12 +648,10 @@ static void interp_init() {
     interp_config_set_shift(&c, 26);
     interp_config_set_mask(&c, 0, 5);
     interp_set_config(span_interp, 1, &c);
-    pd_mark(311);
 #endif
 }
 
 void pd_init() {
-    pd_mark(100);
     sem_init(&core1_wake, 0, 1);
     sem_init(&core0_done, 0, 1);
     sem_init(&core1_done, 0, 1);
@@ -752,18 +676,14 @@ void pd_init() {
 #endif
     memset(patch_hash_offsets, -1, sizeof(patch_hash_offsets));
     patch_decoder_circular_buf_write_limit = PATCH_DECODER_CIRCULAR_BUFFER_SIZE;
-    pd_mark(101);
 }
 
 void pd_add_span() {
-    pd_mark(320);
 }
 
 #define FORCE_ISCALE 1
 
 void pd_add_column(pd_column_type type) {
-    pd_mark(330);
-    dbg_add_col_calls++;
     int count = dc_yh - dc_yl;
     if (count < 0)
         return;
@@ -811,12 +731,9 @@ void pd_add_column(pd_column_type type) {
     }
 #endif
     push_down_x(dc_x, rc_index);
-    pd_mark(331);
 }
 
 void pd_add_masked_columns(uint8_t *ys, int seg_count) {
-    pd_mark(340);
-    dbg_add_col_calls++;
     fixed_t iscale;
 #if FORCE_ISCALE
     iscale = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
@@ -877,7 +794,6 @@ void pd_add_masked_columns(uint8_t *ys, int seg_count) {
     } else {
         push_down_x(dc_x, first_index);
     }
-    pd_mark(341);
 }
 
 static int lightlevel(int visplane) {
@@ -890,8 +806,6 @@ static int lightlevel(int visplane) {
 }
 
 void pd_add_plane_column(int x, int yl, int yh, fixed_t scale, int floor, int fd_num) {
-    pd_mark(350);
-    dbg_add_plane_calls++;
     int rc_index = alloc_pd_column(x);
     if (rc_index < 0) return;
     int iscale = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
@@ -907,11 +821,9 @@ void pd_add_plane_column(int x, int yl, int yh, fixed_t scale, int floor, int fd
     render_cols[rc_index].fd_num = fd_num;
     render_cols[rc_index].next = -1;
     push_down_x(x, rc_index);
-    pd_mark(351);
 }
 
 static void reclip_fuzz_columns() {
-    pd_mark(360);
     for (int x = 0; x < SCREENWIDTH; x++) {
         int16_t cur = fuzzy_column_heads[x];
         fuzzy_column_heads[x] = -1;
@@ -922,11 +834,9 @@ static void reclip_fuzz_columns() {
             cur = next;
         }
     }
-    pd_mark(361);
 }
 
 static int16_t predraw_visplanes() {
-    pd_mark(370);
     int16_t free_list = -1;
     for (int x = 0; x < SCREENWIDTH; x++) {
         uint8_t *screen_col = render_frame_buffer + x;
@@ -959,12 +869,10 @@ static int16_t predraw_visplanes() {
             }
         }
     }
-    pd_mark(371);
     return free_list;
 }
 
 static void re_sort_regular_columns_by_fd_num() {
-    pd_mark(380);
     memset(fd_heads, -1, sizeof(fd_heads));
     for (int x = 0; x < SCREENWIDTH; x++) {
         int16_t i = column_heads[x];
@@ -978,11 +886,9 @@ static void re_sort_regular_columns_by_fd_num() {
             c.next = fd_next;
         }
     }
-    pd_mark(381);
 }
 
 static void clip_columns(int yl, int yh) {
-    pd_mark(390);
     memset(fd_heads, -1, sizeof(fd_heads));
     not_fully_covered_yl = yl;
     not_fully_covered_yh = yh;
@@ -999,7 +905,6 @@ static void clip_columns(int yl, int yh) {
             }
         }
     }
-    pd_mark(391);
 }
 
 static int translate_picnum(int picnum) {
@@ -1010,16 +915,12 @@ static int translate_picnum(int picnum) {
 }
 
 static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
-    dbg_last_flat_picnum = picnum;
-    pd_mark(2230);
     uint8_t *flat_data = cached_flat0 - cache_slot * 4096;
     DEBUG_PINS_SET(flat_decode, 1);
     uint16_t *pos = flat_decoder_buf;
     uint pos_size = count_of(flat_decoder_buf);
     uint16_t *rp_decoder = flat_decoder_buf;
-    pd_mark(2231);
     const uint32_t *sourcez = (const uint32_t *) W_CacheLumpNum(firstflat + picnum, PU_STATIC);
-    pd_mark(2232);
     th_bit_input bi;
 #if USE_XIPCPY
     xip_copy_start(flat_sourcez, sourcez, (W_LumpLength(firstflat + picnum) + 3) / 4);
@@ -1037,7 +938,6 @@ static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
     }
     assert(pos < flat_decoder_buf + count_of(flat_decoder_buf));
     th_make_prefix_length_table(rp_decoder, flat_decoder_tmp);
-    pd_mark(2233);
     wait_for_input(100000);
     bool have_same = th_bit(&bi);
     if (!have_same) {
@@ -1061,17 +961,14 @@ static uint8_t *decode_flat_to_slot(int cache_slot, int picnum) {
                     *p++ = th_decode_table_special(rp_decoder, flat_decoder_tmp, &bi);
                 }
             }
-
         }
     }
     cached_flat_picnum[cache_slot] = picnum;
-    pd_mark(2234);
     DEBUG_PINS_CLR(flat_decode, 1);
     return flat_data;
 }
 
 static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
-    pd_mark(2220);
     angle_t angle = (viewangle + x_to_viewangle(0)) >> ANGLETOFINESHIFT;
     fixed_t viewcosangle = finecosine(angle);
     fixed_t viewsinangle = finesine(angle);
@@ -1082,10 +979,8 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
 #endif
     int cache_slot = 0;
     for(int pass=0;pass<2;pass++) {
-        pd_mark(2221 + pass);
         for (int i = 0; i < numvisplanes; i++) {
             int picnum = translate_picnum(visplanes[i].picnum);
-            dbg_last_flat_picnum = picnum;
             bool any = false;
             for(int vpcheck = flatnum_first[picnum]; vpcheck != -1; vpcheck = flatnum_next[vpcheck]) {
                 if (visplane_heads[vpcheck] != -1) {
@@ -1118,7 +1013,6 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                 if (!flat_data) {
                     flat_data = decode_flat_to_slot(cache_slot, picnum);
                 }
-                pd_mark(2240);
                 DEBUG_PINS_SET(render_flat, 2);
                 DEBUG_PINS_SET(render_thing, 2);
                 int8_t vp = flatnum_first[picnum];
@@ -1127,7 +1021,6 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                 span_interp->base[2] = (uintptr_t) flat_data;
 #endif
                 do {
-                    pd_mark(2241);
                     visplane_t *pl = &visplanes[vp];
 
                     int last_y = -1;
@@ -1232,19 +1125,15 @@ static void flush_visplanes(int8_t *flatnum_next, int numvisplanes) {
                     }
                     vp = flatnum_next[vp];
                 } while (vp != -1);
-                pd_mark(2242);
                 DEBUG_PINS_CLR(render_thing, 2);
                 DEBUG_PINS_CLR(render_flat, 2);
             }
         }
     }
-    pd_mark(2229);
 }
 
 static void draw_visplanes(int16_t fr_list) {
-    pd_mark(2210);
     if (!lastvisplane) {
-        pd_mark(2219);
         return;
     }
     int numvisplanes = lastvisplane - visplanes;
@@ -1271,7 +1160,6 @@ static void draw_visplanes(int16_t fr_list) {
     interp_config_set_mask(&c, 0, 5);
     interp_set_config(span_interp, 1, &c);
 #endif
-    pd_mark(2211);
 
     int16_t fr_pos = fr_list;
     for (int y = 0; y < viewheight; y++) {
@@ -1322,11 +1210,9 @@ static void draw_visplanes(int16_t fr_list) {
                 *vp &= ~((1u << bit) - 1);
             }
             if (fr_pos == -1) {
-                pd_mark(2212);
                 flush_visplanes(flatnum_next, numvisplanes);
                 memset(visplane_heads, -1, MAXVISPLANES * 2);
                 fr_pos = fr_list;
-                pd_mark(2213);
                 break;
             }
             auto &fr = flat_runs[fr_pos];
@@ -1340,11 +1226,8 @@ static void draw_visplanes(int16_t fr_list) {
         }
     }
     if (fr_pos != fr_list) {
-        pd_mark(2214);
         flush_visplanes(flatnum_next, numvisplanes);
-        pd_mark(2215);
     }
-    pd_mark(225);
 }
 
 static inline void col_render(uint8_t *dest, uint count, const uint8_t *source, fixed_t frac, fixed_t fracstep, const lighttable_t* colormap) {
@@ -1390,11 +1273,8 @@ static inline int patch_offset_or_inverse_slot(int patch_num) {
 }
 
 static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_pos = 0, int pdi_count = 1) {
-    dbg_last_patch_num = patch_num;
-    pd_mark(400);
     auto& pdi = pdis[pdi_pos];
     pdi.patch = (patch_t *) W_CacheLumpNum(patch_num, PU_CACHE);
-    pd_mark(401);
     bool simple_path = get_core_num();
     int offset_or_inverse_slot = patch_offset_or_inverse_slot(patch_num);
     uint data_index = 3 + patch_has_extra(pdi.patch);
@@ -1504,7 +1384,6 @@ static void get_patch_decoder(int patch_num, patch_decode_info* pdis, int pdi_po
     assert(w > 0 && w <= 320);
     pdi.data_index = (data_index + w) * 2 + 2;
     pdi.w = (uint16_t) w;
-    pd_mark(402);
 }
 
 const uint8_t *get_patch_decoder_table(uint patch_num, const uint16_t *decoder) {
@@ -1531,8 +1410,6 @@ const uint8_t *get_patch_decoder_table(uint patch_num, const uint16_t *decoder, 
 }
 
 static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads, uint8_t *col_height, int translated) {
-    dbg_last_patch_num = patch_num;
-    pd_mark(410);
     if (patch_num == skytexture_patch) {
         for(int j=patch_head; j != -1;) {
             auto &c = render_cols[j & 0x7fffu];
@@ -1571,7 +1448,6 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
 
     const uint16_t *col_offsets = pdi.col_offsets;
     const uint8_t *patch_decoder_table = get_patch_decoder_table(patch_num, pdi.decoder);
-    pd_mark(411);
     for(int col = 0; col < pdi.w; col++) {
         i = col_heads[col];
         if (!(col & 63) && get_core_num()) {
@@ -1659,12 +1535,9 @@ static void draw_patch_columns(int patch_num, int patch_head, int16_t *col_heads
             }
         }
     }
-    pd_mark(412);
 }
 
 static void draw_composite_columns(int texture_num, int tex_head) {
-    dbg_last_tex_num = texture_num;
-    pd_mark(420);
     uint w = texture_width(texture_num);
     int16_t col_heads[w];
     memset(col_heads, -1, sizeof(col_heads));
@@ -1709,7 +1582,6 @@ static void draw_composite_columns(int texture_num, int tex_head) {
     for(uint p=0;p<count_of(pdis);p++) {
         pdis[p].header.patch_num = 0;
     }
-    pd_mark(421);
     for(uint base = 0; base < w;) {
         uint limit = base + *metadata++ + 1;
         assert(limit <= w);
@@ -1918,21 +1790,16 @@ static void draw_composite_columns(int texture_num, int tex_head) {
         }
         base = limit;
     }
-    pd_mark(422);
 }
 
 static void __noinline draw_regular_columns(int core) {
-    pd_mark(430 + core);
     if (!core) {
         for(int fd_num=0; fd_num < num_framedrawables; fd_num++) {
-            dbg_last_fd_num = fd_num;
             int i = fd_heads[fd_num];
             if (i != -1 && framedrawables[fd_num].real_id > 0) {
-                pd_mark(432);
                 DEBUG_PINS_SET(render_thing, 1<<core);
                 draw_composite_columns(framedrawables[fd_num].real_id, i);
                 DEBUG_PINS_CLR(render_thing, 1<<core);
-                pd_mark(433);
             }
         }
     }
@@ -1945,7 +1812,6 @@ static void __noinline draw_regular_columns(int core) {
         buffer = (uint8_t *)__builtin_alloca(WHD_PATCH_MAX_WIDTH * 3);
     }
     for(int fd_num=0; fd_num < num_framedrawables; fd_num++) {
-        dbg_last_fd_num = fd_num;
         int i = fd_heads[fd_num];
         if (i != -1) {
             uint32_t save = spin_lock_blocking(lock);
@@ -1955,7 +1821,6 @@ static void __noinline draw_regular_columns(int core) {
             }
             spin_unlock(lock, save);
             if (id < 0) {
-                pd_mark(434 + core);
                 DEBUG_PINS_SET(render_thing, 1<<core);
                 int translated = 0;
                 if (fd_num == translated_fds[0]) {
@@ -1967,17 +1832,14 @@ static void __noinline draw_regular_columns(int core) {
                 }
                 draw_patch_columns(-id, i, (int16_t*)buffer, buffer + WHD_PATCH_MAX_WIDTH * 2, translated);
                 DEBUG_PINS_CLR(render_thing, 1<<core);
-                pd_mark(436 + core);
             }
         }
     }
-    pd_mark(439 + core);
 }
 
 int8_t fuzzpos;
 
 static void draw_fuzz_columns() {
-    pd_mark(450);
     for (int x = 0; x < SCREENWIDTH; x++) {
         const lighttable_t *darken_map = xcolormaps + 256 * 6;
         int16_t i = fuzzy_column_heads[x];
@@ -2004,12 +1866,9 @@ static void draw_fuzz_columns() {
             i = c.next;
         }
     }
-    pd_mark(451);
 }
 
 static void draw_splash(int patch_num, int top, int bottom, uint8_t *dest, int single_col = -1) {
-    dbg_last_patch_num = patch_num;
-    pd_mark(460);
     patch_decode_info pdi;
     get_patch_decoder(patch_num, &pdi);
     int w = patch_width(pdi.patch);
@@ -2028,7 +1887,6 @@ static void draw_splash(int patch_num, int top, int bottom, uint8_t *dest, int s
         w = col + 1;
         stride = 1;
     }
-    pd_mark(461);
     for (; col < w; col++) {
         uint16_t col_offset = col_offsets[col];
         if (0xff == (col_offset >> 8)) {
@@ -2075,13 +1933,11 @@ static void draw_splash(int patch_num, int top, int bottom, uint8_t *dest, int s
             dest -= delta;
         }
     }
-    pd_mark(462);
 }
 
 extern "C" int M_Random();
 
 void maybe_draw_single_screen(int patch_num) {
-    pd_mark(470 + sub_gamestate);
     if (sub_gamestate == 0) {
         next_video_type = VIDEO_TYPE_SINGLE;
         draw_splash(patch_num, 0, MAIN_VIEWHEIGHT, frame_buffer[render_frame_index]);
@@ -2091,22 +1947,18 @@ void maybe_draw_single_screen(int patch_num) {
                     frame_buffer[render_frame_index^1] + (MAIN_VIEWHEIGHT - 32) * SCREENWIDTH);
         sub_gamestate = 2;
     }
-    pd_mark(475);
 }
 
 void draw_stbar_on_framebuffer(int frame, boolean refresh) {
-    pd_mark(480);
     V_BeginPatchList(vpatchlists->framebuffer);
     ST_drawWidgets(refresh);
     I_VideoBuffer = frame_buffer[frame] - 32 * SCREENWIDTH;
     V_RestoreBuffer();
     V_DrawPatchList(vpatchlists->framebuffer);
     I_VideoBuffer = render_frame_buffer;
-    pd_mark(481);
 }
 
 static void draw_framebuffer_patches_fullscreen() {
-    pd_mark(490);
     V_RestoreBuffer();
     vpatch_clip_bottom = MAIN_VIEWHEIGHT;
     V_DrawPatchList(vpatchlists->framebuffer);
@@ -2117,11 +1969,9 @@ static void draw_framebuffer_patches_fullscreen() {
     V_DrawPatchList(vpatchlists->framebuffer);
     vpatch_clip_top = 0;
     I_VideoBuffer = frame_buffer[render_frame_index];
-    pd_mark(491);
 }
 
 void draw_fullscreen_background(int top, int bottom) {
-    pd_mark(500);
     assert(top < bottom);
     assert((top < MAIN_VIEWHEIGHT && bottom <= MAIN_VIEWHEIGHT) ||
            (top >= MAIN_VIEWHEIGHT && bottom > MAIN_VIEWHEIGHT));
@@ -2130,15 +1980,12 @@ void draw_fullscreen_background(int top, int bottom) {
                         frame_buffer[render_frame_index^1] + (top - 32) * SCREENWIDTH;
     switch (gamestate) {
         case GS_INTERMISSION:
-            pd_mark(501);
             patch_num = wi_background_patch_num;
             break;
         case GS_DEMOSCREEN:
-            pd_mark(502);
             patch_num = W_GetNumForName(pagename);
             break;
         case GS_FINALE:
-            pd_mark(503);
             if (finalestage == F_STAGE_TEXT) {
                 int picnum = W_GetNumForName(finaleflat);
                 if (picnum) {
@@ -2179,11 +2026,9 @@ void draw_fullscreen_background(int top, int bottom) {
             break;
     }
     if (patch_num) {
-        pd_mark(504);
         draw_splash(patch_num, top, bottom, top_pixel);
     }
     if (gamestate == GS_INTERMISSION) {
-        pd_mark(505);
         V_BeginPatchList(vpatchlists->framebuffer);
         WI_Drawer();
         if (top >= MAIN_VIEWHEIGHT) {
@@ -2197,11 +2042,9 @@ void draw_fullscreen_background(int top, int bottom) {
         vpatch_clip_bottom = SCREENHEIGHT;
         I_VideoBuffer = render_frame_buffer;
     }
-    pd_mark(509);
 }
 
 static void uh_oh_discard_columns(int render_col_limit) {
-    pd_mark(510);
     for (int x = 0; x < SCREENWIDTH * 2; x++) {
         int16_t *last = &column_heads[x];
         int16_t i = *last;
@@ -2222,25 +2065,17 @@ static void uh_oh_discard_columns(int render_col_limit) {
             }
         }
     }
-    pd_mark(511);
 }
 
 void pd_end_frame(int wipe_start) {
     DEBUG_PINS_SET(start_end, 2);
-    pd_mark(10);
-#if !PICO_ON_DEVICE
-#endif
     reclip_fuzz_columns();
 #if PICO_ON_DEVICE
     while (!sem_available(&display_frame_freed)) {
-        pd_mark(11);
         I_UpdateSound();
-        pd_watchdog_poll("wait_display_frame_freed");
     }
 #endif
-    pd_mark(12);
     sem_acquire_blocking(&display_frame_freed);
-    pd_mark(121);
     bool showing_help = inhelpscreens;
     static boolean was_in_help;
     if (gamestate == GS_LEVEL) {
@@ -2249,20 +2084,6 @@ void pd_end_frame(int wipe_start) {
         assert(render_col_count == 0);
     }
     render_frame_buffer = frame_buffer[render_frame_index];
-
-    static uint32_t pd_end_dbg_cnt = 0;
-    if (gamestate == GS_LEVEL && ((pd_end_dbg_cnt++ % 60u) == 0u)) {
-        int vps = lastvisplane ? (int)(lastvisplane - visplanes) : 0;
-        printf("PD_END: pd=%d rfi=%u cols=%d addc=%u addp=%u vps=%d wipe=%d\n",
-               pd_frame,
-               (unsigned)render_frame_index,
-               (int)render_col_count,
-               (unsigned)dbg_add_col_calls,
-               (unsigned)dbg_add_plane_calls,
-               vps,
-               (int)wipestate);
-        fflush(stdout);
-    }
 
     DEBUG_PINS_SET(full_render, 1);
 
@@ -2276,10 +2097,8 @@ void pd_end_frame(int wipe_start) {
         }
         switch (wipestate) {
             case WIPESTATE_NONE: {
-                pd_mark(122);
                 dbg_wipe_skip3_ticks = 0;
                 if (wipe_start) {
-                    pd_mark(123);
                     if (gamestate != GS_LEVEL) {
                         render_frame_index ^= 1;
                         render_frame_buffer = frame_buffer[render_frame_index];
@@ -2324,12 +2143,10 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case WIPESTATE_SKIP1: {
-                pd_mark(124);
                 wipestate = WIPESTATE_REDRAW2;
                 break;
             }
             case WIPESTATE_REDRAW1: {
-                pd_mark(125);
                 clip_columns(MAIN_VIEWHEIGHT - 32, MAIN_VIEWHEIGHT - 1);
                 if (gamestate != GS_LEVEL) {
                     draw_fullscreen_background(MAIN_VIEWHEIGHT - 32, MAIN_VIEWHEIGHT);
@@ -2338,12 +2155,10 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case WIPESTATE_SKIP2: {
-                pd_mark(126);
                 if (wipe_min > 64) wipestate = WIPESTATE_REDRAW2;
                 break;
             }
             case WIPESTATE_REDRAW2: {
-                pd_mark(127);
                 if (gamestate == GS_LEVEL) {
                     draw_stbar_on_framebuffer(render_frame_index ^ 1, true);
                 } else {
@@ -2354,7 +2169,6 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case WIPESTATE_SKIP3: {
-                pd_mark(128);
                 dbg_wipe_skip3_ticks++;
                 if (wipe_min >= 200 || dbg_wipe_skip3_ticks >= 30) {
                     next_video_type = gamestate == GS_LEVEL ? VIDEO_TYPE_DOUBLE : VIDEO_TYPE_SINGLE;
@@ -2396,7 +2210,7 @@ void pd_end_frame(int wipe_start) {
                 for (int j = 0; j < 32; j++) {
                     if (not_fully_covered_cols[i] & (1u << j)) {
                         uint32_t *dest = (uint32_t *) (render_frame_buffer + i * 4 * 32 + j * 4 +
-                                                       not_fully_covered_yl * SCREENHEIGHT);
+                                                       not_fully_covered_yl * SCREENWIDTH);
                         for (int y = not_fully_covered_yl; y <= not_fully_covered_yh; y++, dest += SCREENWIDTH / 4) {
                             *dest = 0;
                         }
@@ -2405,9 +2219,7 @@ void pd_end_frame(int wipe_start) {
             }
         }
     }
-    pd_mark(13);
     int16_t fr_list = predraw_visplanes();
-    pd_mark(131);
 
 #if !USE_CORE1_FOR_FLATS
     draw_visplanes(fr_list);
@@ -2416,33 +2228,25 @@ void pd_end_frame(int wipe_start) {
     sem_release(&core1_do_flats);
 #endif
     re_sort_regular_columns_by_fd_num();
-    pd_mark(132);
 #if USE_CORE1_FOR_REGULAR
     sem_release(&core1_do_regular);
 #endif
     draw_regular_columns(0);
-    pd_mark(133);
 #if !DEMO1_ONLY
     if (gamestate == GS_FINALE && finalestage == F_STAGE_CAST && !wipestate) {
         int sprite_lump = F_CastSprite();
         draw_cast_sprite(sprite_lump);
     }
 #endif
-    pd_mark(14);
     sem_release(&core0_done);
     while (!sem_try_acquire(&core1_done)) {
-        pd_mark(141);
-        pd_watchdog_poll("wait_core1_done");
+        tight_loop_contents();
     }
-    pd_mark(15);
     draw_fuzz_columns();
-    pd_mark(151);
     DEBUG_PINS_CLR(full_render, 1);
     NetUpdate();
-    pd_mark(152);
 
     if (gamestate == GS_FINALE) {
-        pd_mark(153);
         V_BeginPatchList(vpatchlists->framebuffer);
         F_Drawer();
         draw_framebuffer_patches_fullscreen();
@@ -2452,7 +2256,6 @@ void pd_end_frame(int wipe_start) {
         was_in_help = false;
         switch (gamestate) {
             case GS_LEVEL:
-                pd_mark(154);
                 if (!wipestate) {
                     if (automapactive)
                         AM_Drawer();
@@ -2463,8 +2266,6 @@ void pd_end_frame(int wipe_start) {
                 break;
 
             case GS_INTERMISSION: {
-                pd_mark(155);
-                static int16_t *wipe_yoffsets_raw;
                 if (!wipestate && post_wipecount < 2) {
                     if (post_wipecount == 1 && wi_background_patch_num) {
                         draw_splash(wi_background_patch_num, 0, MAIN_VIEWHEIGHT, frame_buffer[render_frame_index]);
@@ -2483,7 +2284,6 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case GS_FINALE: {
-                pd_mark(156);
 #if !DEMO1_ONLY
                 if (finalestage==F_STAGE_ARTSCREEN && !F_ArtScreenLumpName() && !wipestate) {
                     static uint16_t last_scroll;
@@ -2507,7 +2307,6 @@ void pd_end_frame(int wipe_start) {
                 break;
             }
             case GS_DEMOSCREEN: {
-                pd_mark(157);
                 if (!wipestate) {
                     static bool warmup_done;
                     if (!warmup_done) {
@@ -2522,7 +2321,6 @@ void pd_end_frame(int wipe_start) {
             }
         }
     } else {
-        pd_mark(158);
         static const char *last_name;
         if (!was_in_help) {
             next_video_type = VIDEO_TYPE_SINGLE;
@@ -2553,7 +2351,6 @@ void pd_end_frame(int wipe_start) {
             maybe_draw_single_screen(pnum);
         }
     }
-    pd_mark(159);
     ST_FpsDrawer(-1);
 
     bool render_menu_etc_to_fb = !advancedemo && !pre_wipe_state && next_video_type == VIDEO_TYPE_DOUBLE && !inhelpscreens;
@@ -2562,20 +2359,16 @@ void pd_end_frame(int wipe_start) {
     }
 
     if (!pre_wipe_state && !wipestate && gamestate == GS_LEVEL && gametic && !inhelpscreens) {
-        pd_mark(160);
         HU_Drawer();
     }
 #if !DEMO1_ONLY
     if (gamestate == GS_FINALE && finalestage == F_STAGE_CAST && !wipestate) {
-        pd_mark(161);
         F_CastDrawer();
     }
 #endif
-    pd_mark(162);
     M_Drawer();
 
     if (render_menu_etc_to_fb) {
-        pd_mark(163);
         V_RestoreBuffer();
         V_DrawPatchList(vpatchlists->framebuffer);
     }
@@ -2591,45 +2384,32 @@ void pd_end_frame(int wipe_start) {
         next_video_scroll = nullptr;
     }
 #endif
-    pd_mark(16);
     sem_release(&render_frame_ready);
-    pd_mark(17);
     DEBUG_PINS_CLR(start_end, 2);
 }
 
 void pd_core1_loop() {
 #if PICO_ON_DEVICE
-    pd_mark(20);
     sem_acquire_blocking(&core1_wake);
-    pd_mark(21);
 #if USE_CORE1_FOR_FLATS
     while (!sem_acquire_timeout_ms(&core1_do_flats, 1)) {
-        pd_mark(211);
         SafeUpdateSound();
     }
-    pd_mark(22);
     interp_in_use = true;
     draw_visplanes(core1_fr_list);
     interp_in_use = false;
-    pd_mark(23);
 #if USE_CORE1_FOR_REGULAR
     while (!sem_acquire_timeout_ms(&core1_do_regular, 1)) {
-        pd_mark(231);
         SafeUpdateSound();
     }
-    pd_mark(24);
     draw_regular_columns(1);
-    pd_mark(25);
 #endif
 #endif
     while (!sem_acquire_timeout_ms(&core0_done, 1)) {
-        pd_mark(251);
         SafeUpdateSound();
     }
-    pd_mark(26);
 #endif
     sem_release(&core1_done);
-    pd_mark(27);
 }
 
 #if PICO_ON_DEVICE
@@ -2638,12 +2418,9 @@ extern "C" {
 }
 static uint8_t old_video_type;
 void pd_start_save_pause(void) {
-    pd_mark(600);
     I_PicoSoundFade(false);
     while (!sem_available(&display_frame_freed) || I_PicoSoundFading()) {
-        pd_mark(601);
         I_UpdateSound();
-        pd_watchdog_poll("save_pause_wait1");
     }
     sem_acquire_blocking(&display_frame_freed);
     old_video_type = next_video_type;
@@ -2653,25 +2430,18 @@ void pd_start_save_pause(void) {
     next_video_type = VIDEO_TYPE_SAVING;
     sem_release(&render_frame_ready);
     while (!sem_available(&display_frame_freed)) {
-        pd_mark(602);
         I_UpdateSound();
-        pd_watchdog_poll("save_pause_wait2");
     }
     sem_acquire_blocking(&display_frame_freed);
-    pd_mark(603);
 }
 
 void pd_end_save_pause(void) {
-    pd_mark(610);
     next_video_type = old_video_type;
     sem_release(&render_frame_ready);
     I_PicoSoundFade(true);
     while (I_PicoSoundFading()) {
-        pd_mark(611);
         I_UpdateSound();
-        pd_watchdog_poll("save_pause_end");
     }
-    pd_mark(612);
 }
 
 #endif
@@ -2679,7 +2449,6 @@ void pd_end_save_pause(void) {
 #pragma GCC pop_options
 
 void th_bit_overrun(th_bit_input *bi) {
-    pd_mark(999);
     panic("BIT OVERRUN");
 }
 
@@ -2690,8 +2459,6 @@ uint8_t *pd_get_work_area(uint32_t *size) {
 
 #if !DEMO1_ONLY
 void draw_cast_sprite(int sprite_lump) {
-    dbg_last_patch_num = sprite_lump;
-    pd_mark(700);
     boolean flip;
     if (sprite_lump < 0) {
         sprite_lump = -1 - sprite_lump;
@@ -2747,6 +2514,5 @@ void draw_cast_sprite(int sprite_lump) {
     static_assert(top + height > MAIN_VIEWHEIGHT, "");
     memcpy(frame_buffer[render_frame_index] + top * SCREENWIDTH, render_frame_buffer, (MAIN_VIEWHEIGHT - top) * SCREENWIDTH);
     memcpy(render_frame_buffer + (MAIN_VIEWHEIGHT-32) * SCREENWIDTH, render_frame_buffer + (MAIN_VIEWHEIGHT - top) * SCREENWIDTH, (top + height - MAIN_VIEWHEIGHT) * SCREENWIDTH);
-    pd_mark(701);
 }
 #endif
