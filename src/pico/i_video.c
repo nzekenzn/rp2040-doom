@@ -189,10 +189,32 @@ static void update_palette_if_needed(void)
     }
 }
 
+static const uint8_t *source_pixel_ptr(
+    const uint8_t *buf,
+    const uint8_t *other,
+    uint8_t vtype,
+    int src_y,
+    int x)
+{
+    if (src_y < 0) src_y = 0;
+    if (src_y >= SCREENHEIGHT) src_y = SCREENHEIGHT - 1;
+
+    if (src_y < MAIN_VIEWHEIGHT) {
+        return buf + src_y * SCREENWIDTH + x;
+    }
+
+    if (vtype == VIDEO_TYPE_DOUBLE || vtype == VIDEO_TYPE_SINGLE) {
+        int sub_y = src_y - 32;
+        if (sub_y < 0) sub_y = 0;
+        if (sub_y >= MAIN_VIEWHEIGHT) sub_y = MAIN_VIEWHEIGHT - 1;
+        return other + sub_y * SCREENWIDTH + x;
+    }
+
+    return buf + (MAIN_VIEWHEIGHT - 1) * SCREENWIDTH + x;
+}
+
 static void render_st7789_frame(void)
 {
-    static uint32_t dbg_cnt = 0;
-
     while (sem_try_acquire(&render_frame_ready)) {
         display_video_type = next_video_type;
         display_frame_index = next_frame_index;
@@ -211,35 +233,23 @@ static void render_st7789_frame(void)
 
     const uint8_t *buf = frame_buffer[display_frame_index & 1u];
     const uint8_t *other = frame_buffer[(display_frame_index ^ 1u) & 1u];
+    uint8_t vtype = display_video_type;
 
-    if ((dbg_cnt++ % 60u) == 0u) {
-        int mid_off = SCREENWIDTH * (MAIN_VIEWHEIGHT / 2) + (SCREENWIDTH / 2);
-        int end_off = SCREENWIDTH * (MAIN_VIEWHEIGHT - 1);
-        printf("VID: pd=%d gs=%d disp=%u next=%u b0=%u bmid=%u bend=%u ob0=%u omid=%u\n",
-               pd_frame,
-               (int)gamestate,
-               (unsigned)display_frame_index,
-               (unsigned)next_frame_index,
-               (unsigned)buf[0],
-               (unsigned)buf[mid_off],
-               (unsigned)buf[end_off],
-               (unsigned)other[0],
-               (unsigned)other[mid_off]);
-        fflush(stdout);
-    }
+    int src_h = (vtype == VIDEO_TYPE_DOUBLE || vtype == VIDEO_TYPE_SINGLE)
+                    ? SCREENHEIGHT
+                    : MAIN_VIEWHEIGHT;
 
     for (int dy = 0; dy < ST7789_HEIGHT; dy++) {
-        int src_y = (dy * MAIN_VIEWHEIGHT) / ST7789_HEIGHT;
+        int src_y = (dy * src_h) / ST7789_HEIGHT;
         if (src_y < 0) {
             src_y = 0;
-        } else if (src_y >= MAIN_VIEWHEIGHT) {
-            src_y = MAIN_VIEWHEIGHT - 1;
+        } else if (src_y >= src_h) {
+            src_y = src_h - 1;
         }
 
-        const uint8_t *src = buf + src_y * SCREENWIDTH;
-
         for (int x = 0; x < max_x; x++) {
-            line_be[x] = palette_be[src[x]];
+            const uint8_t *px = source_pixel_ptr(buf, other, vtype, src_y, x);
+            line_be[x] = palette_be[*px];
         }
         for (int x = max_x; x < ST7789_WIDTH; x++) {
             line_be[x] = 0;
