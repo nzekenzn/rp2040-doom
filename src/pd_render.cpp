@@ -2260,6 +2260,7 @@ void pd_end_frame(int wipe_start) {
                     if (automapactive)
                         AM_Drawer();
                     ST_Drawer(false, !pre_wipe_state);
+                    draw_stbar_on_framebuffer(render_frame_index ^ 1, true);
                     sub_gamestate = 0;
                     next_video_type = VIDEO_TYPE_DOUBLE;
                 }
